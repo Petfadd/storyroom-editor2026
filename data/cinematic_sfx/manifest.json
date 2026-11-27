@@ -1,0 +1,146 @@
+[
+  {
+    "file": "01_findings_entry_swish.wav",
+    "category": "Investigative Findings",
+    "event": "panel entrance",
+    "duration_seconds": 0.28,
+    "origin": "original synthesized approximation; not extracted from reference",
+    "trigger": "animation keyframe",
+    "default_gain_db": -18
+  },
+  {
+    "file": "01_findings_reveal_click.wav",
+    "category": "Investigative Findings",
+    "event": "finding reveal",
+    "duration_seconds": 0.1,
+    "origin": "original synthesized approximation; not extracted from reference",
+    "trigger": "animation keyframe",
+    "default_gain_db": -18
+  },
+  {
+    "file": "01_findings_status_pop.wav",
+    "category": "Investigative Findings",
+    "event": "status indicator",
+    "duration_seconds": 0.12,
+    "origin": "original synthesized approximation; not extracted from reference",
+    "trigger": "animation keyframe",
+    "default_gain_db": -18
+  },
+  {
+    "file": "02_timeline_line_sweep.wav",
+    "category": "Chronological Timeline",
+    "event": "line draw",
+    "duration_seconds": 0.36,
+    "origin": "original synthesized approximation; not extracted from reference",
+    "trigger": "animation keyframe",
+    "default_gain_db": -18
+  },
+  {
+    "file": "02_timeline_date_tick.wav",
+    "category": "Chronological Timeline",
+    "event": "date marker",
+    "duration_seconds": 0.11,
+    "origin": "original synthesized approximation; not extracted from reference",
+    "trigger": "animation keyframe",
+    "default_gain_db": -18
+  },
+  {
+    "file": "03_accounts_panel_swish.wav",
+    "category": "Conflicting Accounts",
+    "event": "panel entry",
+    "duration_seconds": 0.25,
+    "origin": "original synthesized approximation; not extracted from reference",
+    "trigger": "animation keyframe",
+    "default_gain_db": -18
+  },
+  {
+    "file": "03_accounts_word_click.wav",
+    "category": "Conflicting Accounts",
+    "event": "word highlight",
+    "duration_seconds": 0.09,
+    "origin": "original synthesized approximation; not extracted from reference",
+    "trigger": "animation keyframe",
+    "default_gain_db": -18
+  },
+  {
+    "file": "03_accounts_comparison_hit.wav",
+    "category": "Conflicting Accounts",
+    "event": "comparison symbol",
+    "duration_seconds": 0.27,
+    "origin": "original synthesized approximation; not extracted from reference",
+    "trigger": "animation keyframe",
+    "default_gain_db": -18
+  },
+  {
+    "file": "04_legal_paper_reveal.wav",
+    "category": "Legal Proceedings",
+    "event": "document entrance",
+    "duration_seconds": 0.38,
+    "origin": "original synthesized approximation; not extracted from reference",
+    "trigger": "animation keyframe",
+    "default_gain_db": -18
+  },
+  {
+    "file": "04_legal_charge_tick.wav",
+    "category": "Legal Proceedings",
+    "event": "charge reveal",
+    "duration_seconds": 0.1,
+    "origin": "original synthesized approximation; not extracted from reference",
+    "trigger": "animation keyframe",
+    "default_gain_db": -18
+  },
+  {
+    "file": "04_legal_stamp_hit.wav",
+    "category": "Legal Proceedings",
+    "event": "stamp contact",
+    "duration_seconds": 0.25,
+    "origin": "original synthesized approximation; not extracted from reference",
+    "trigger": "animation keyframe",
+    "default_gain_db": -18
+  },
+  {
+    "file": "05_evidence_card_pop.wav",
+    "category": "Evidence Analysis",
+    "event": "card reveal",
+    "duration_seconds": 0.12,
+    "origin": "original synthesized approximation; not extracted from reference",
+    "trigger": "animation keyframe",
+    "default_gain_db": -18
+  },
+  {
+    "file": "05_evidence_ui_click.wav",
+    "category": "Evidence Analysis",
+    "event": "status reveal",
+    "duration_seconds": 0.1,
+    "origin": "original synthesized approximation; not extracted from reference",
+    "trigger": "animation keyframe",
+    "default_gain_db": -18
+  },
+  {
+    "file": "05_evidence_connection_sweep.wav",
+    "category": "Evidence Analysis",
+    "event": "connection draw",
+    "duration_seconds": 0.29,
+    "origin": "original synthesized approximation; not extracted from reference",
+    "trigger": "animation keyframe",
+    "default_gain_db": -18
+  },
+  {
+    "file": "06_turning_point_rise.wav",
+    "category": "Case Turning Point",
+    "event": "optional buildup before reveal, only when editorially justified",
+    "duration_seconds": 0.48,
+    "origin": "original synthesized approximation; not extracted from reference",
+    "trigger": "animation keyframe",
+    "default_gain_db": -18
+  },
+  {
+    "file": "06_turning_point_impact.wav",
+    "category": "Case Turning Point",
+    "event": "key reveal",
+    "duration_seconds": 0.46,
+    "origin": "original synthesized approximation; not extracted from reference",
+    "trigger": "animation keyframe",
+    "default_gain_db": -18
+  }
+]

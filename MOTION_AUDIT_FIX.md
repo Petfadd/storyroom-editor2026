@@ -1,0 +1,7 @@
+# Motion graphics audit repair
+
+Fixed obsolete API keys (acts, beats_total, narration_beats), master-clock mapping for narrator-only SRT, cue grouping, QC bypass, premature selection of one candidate per template, lost composition/reveal metadata, preview cache identity, incorrect final overlay input index with CTA, local fade timing, and text reflow during masks. Added 5 regression tests including real FFmpeg overlay encoding. Existing 35 motion tests and 5 new tests passed in the Linux sandbox. Python compilation and JS syntax checks passed.
+
+No Acts required. Build the current storyboard first, enable Motion, analyse, review recommendations and approve selectively. Re-analysis is required after updating. Existing approved sequences from earlier versions should be reviewed manually: old master-clock placements may be wrong. Do not reuse them without checking. No project files or user media included or modified.
+
+Limitations: Flask unavailable in sandbox; full HTTP/browser and Windows hardware tests not performed. Actual documentary inputs not supplied. Semantic inference remains heuristic; no local LLM, forced word alignment, actual case background selection, live editor overlay or six-template redesign implemented. Cue-level timing is approximate, not word-level. Existing four categories and seven layouts are used. Full visual approval and production export with CTA and soundbites still required. No new dependencies, no Remotion.
