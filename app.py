@@ -6763,8 +6763,11 @@ def sfx_library_list():
     if category and category not in ('All','Favourites'):
         sounds=[s for s in sounds if s.get('category')==category]
     if q:
-        sounds=[s for s in sounds if q in s.get('name','').lower() or q in s.get('category','').lower() or q in s.get('origin','').lower()]
-    return jsonify({'categories':data.get('categories',[]),'total_count':len(sounds),'sounds':sounds})
+        sounds=[s for s in sounds if q in s.get('name','').lower() or q in s.get('category','').lower()
+                or q in s.get('origin','').lower() or q in str(s.get('provenance_label') or '').lower()]
+    return jsonify({'categories':data.get('categories',[]),'total_count':len(sounds),'sounds':sounds,
+                    'excluded_from_library':data.get('excluded_from_library',[]),
+                    'pack_version':data.get('pack_version',2)})
 
 @app.get('/api/sfx/stream/<path:sound_id>')
 def sfx_stream(sound_id):
@@ -6837,9 +6840,37 @@ def sfx_timeline_set():
 # ==============================================================================
 @app.post('/api/sfx/pack/download-repair')
 def sfx_pack_download_repair():
+    """Restore the official SFX pack: bundled release asset first, then the published asset."""
     from sfx_library import download_repair_pack
-    results = download_repair_pack()
+    data = request.get_json(silent=True) or {}
+    results = download_repair_pack(offline_ok=bool(data.get('offline_ok', True)))
     return jsonify(results)
+
+
+@app.get('/api/sfx/pack/status')
+def sfx_pack_status():
+    """What the installed pack is, where it came from, and what is wrong with it, if anything."""
+    from sfx_library import (_load_pack_manifest, _manifest_version_of, _ensure_pack_integrity,
+                             reference_manifest, SFX_PACK_RELEASE_URL, SFX_PACK_ASSET_NAME,
+                             SFX_PACK_DIR, _archive_candidates)
+    manifest = _load_pack_manifest()
+    reference = reference_manifest()
+    status = _ensure_pack_integrity()
+    broken = {sid: row for sid, row in status.items() if not row.get('ok')}
+    bundled = [str(p) for p in _archive_candidates() if p.is_file()]
+    return jsonify({
+        'pack_version': _manifest_version_of(manifest),
+        'reference_manifest_version': _manifest_version_of(reference),
+        'pack_folder': str(SFX_PACK_DIR),
+        'total_entries': len(manifest.get('entries') or []),
+        'integrity_ok': len(status) - len(broken),
+        'problems': broken,
+        'corrections_from_v1': manifest.get('corrections_from_v1'),
+        'release_url': SFX_PACK_RELEASE_URL,
+        'asset_name': SFX_PACK_ASSET_NAME,
+        'bundled_archive': bundled[0] if bundled else None,
+        'offline_available': bool(bundled),
+    })
 
 
 @app.post('/api/sfx/favourite/<sound_id>')

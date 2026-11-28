@@ -1,0 +1,1084 @@
+{
+ "source": "storyroom-kit cinegfx cue sheets (truecrime.py) via kit_bridge",
+ "reel_total_s": 101.1667,
+ "sequences": [
+  {
+   "design": "findings",
+   "design_label": "Investigative Findings",
+   "export_name": "01_investigative_findings_demo.mp4",
+   "duration_s": 20.3333,
+   "reel_offset_s": 0.0,
+   "reel_end_s": 20.3333
+  },
+  {
+   "design": "timeline",
+   "design_label": "Chronological Timeline",
+   "export_name": "02_chronological_timeline_demo.mp4",
+   "duration_s": 18.0417,
+   "reel_offset_s": 20.3333,
+   "reel_end_s": 38.375
+  },
+  {
+   "design": "contradiction",
+   "design_label": "Conflicting Accounts",
+   "export_name": "03_conflicting_accounts_demo.mp4",
+   "duration_s": 12.375,
+   "reel_offset_s": 38.375,
+   "reel_end_s": 50.75
+  },
+  {
+   "design": "legal",
+   "design_label": "Legal Proceedings",
+   "export_name": "04_legal_proceedings_demo.mp4",
+   "duration_s": 19.9583,
+   "reel_offset_s": 50.75,
+   "reel_end_s": 70.7083
+  },
+  {
+   "design": "digital",
+   "design_label": "Evidence Analysis",
+   "export_name": "05_evidence_analysis_demo.mp4",
+   "duration_s": 17.6667,
+   "reel_offset_s": 70.7083,
+   "reel_end_s": 88.375
+  },
+  {
+   "design": "turning",
+   "design_label": "Case Turning Point",
+   "export_name": "06_case_turning_point_demo.mp4",
+   "duration_s": 12.7917,
+   "reel_offset_s": 88.375,
+   "reel_end_s": 101.1667
+  }
+ ],
+ "cue_count": 62,
+ "cues": {
+  "bass-hit-1": {
+   "id": "bass-hit-1",
+   "engine_category": "bass-impact",
+   "label": "Subtle bass impact",
+   "roles": [
+    "contradiction"
+   ],
+   "placements": [
+    {
+     "design": "contradiction",
+     "design_label": "Conflicting Accounts",
+     "export_name": "03_conflicting_accounts_demo.mp4",
+     "at_s": 46.367,
+     "gain_db": -14.0
+    }
+   ]
+  },
+  "bass-hit-2": {
+   "id": "bass-hit-2",
+   "engine_category": "bass-impact",
+   "label": "Bass impact, soft",
+   "roles": [
+    "the answer"
+   ],
+   "placements": [
+    {
+     "design": "turning",
+     "design_label": "Case Turning Point",
+     "export_name": "06_case_turning_point_demo.mp4",
+     "at_s": 89.163,
+     "gain_db": -9.0
+    }
+   ]
+  },
+  "click-mech-1": {
+   "id": "click-mech-1",
+   "engine_category": "click",
+   "label": "Mechanical click",
+   "roles": [
+    "finding row",
+    "route step",
+    "arrested"
+   ],
+   "placements": [
+    {
+     "design": "findings",
+     "design_label": "Investigative Findings",
+     "export_name": "01_investigative_findings_demo.mp4",
+     "at_s": 6.672,
+     "gain_db": -5.0
+    },
+    {
+     "design": "digital",
+     "design_label": "Evidence Analysis",
+     "export_name": "05_evidence_analysis_demo.mp4",
+     "at_s": 77.665,
+     "gain_db": -7.0
+    },
+    {
+     "design": "turning",
+     "design_label": "Case Turning Point",
+     "export_name": "06_case_turning_point_demo.mp4",
+     "at_s": 92.123,
+     "gain_db": -5.0
+    }
+   ]
+  },
+  "click-mech-2": {
+   "id": "click-mech-2",
+   "engine_category": "click",
+   "label": "Mechanical click, tight",
+   "roles": [
+    "finding row",
+    "statement"
+   ],
+   "placements": [
+    {
+     "design": "findings",
+     "design_label": "Investigative Findings",
+     "export_name": "01_investigative_findings_demo.mp4",
+     "at_s": 12.432,
+     "gain_db": -5.0
+    },
+    {
+     "design": "contradiction",
+     "design_label": "Conflicting Accounts",
+     "export_name": "03_conflicting_accounts_demo.mp4",
+     "at_s": 38.775,
+     "gain_db": -6.0
+    },
+    {
+     "design": "contradiction",
+     "design_label": "Conflicting Accounts",
+     "export_name": "03_conflicting_accounts_demo.mp4",
+     "at_s": 44.017,
+     "gain_db": -6.0
+    }
+   ]
+  },
+  "click-mech-3": {
+   "id": "click-mech-3",
+   "engine_category": "click",
+   "label": "Mechanical click, heavy",
+   "roles": [
+    "finding row"
+   ],
+   "placements": [
+    {
+     "design": "findings",
+     "design_label": "Investigative Findings",
+     "export_name": "01_investigative_findings_demo.mp4",
+     "at_s": 16.462,
+     "gain_db": -5.0
+    }
+   ]
+  },
+  "click-muted-1": {
+   "id": "click-muted-1",
+   "engine_category": "click-muted",
+   "label": "Muted button click",
+   "roles": [
+    "event card"
+   ],
+   "placements": [
+    {
+     "design": "timeline",
+     "design_label": "Chronological Timeline",
+     "export_name": "02_chronological_timeline_demo.mp4",
+     "at_s": 20.783,
+     "gain_db": -6.0
+    }
+   ]
+  },
+  "click-muted-2": {
+   "id": "click-muted-2",
+   "engine_category": "click-muted",
+   "label": "Muted click, soft",
+   "roles": [
+    "event card"
+   ],
+   "placements": [
+    {
+     "design": "timeline",
+     "design_label": "Chronological Timeline",
+     "export_name": "02_chronological_timeline_demo.mp4",
+     "at_s": 26.151,
+     "gain_db": -6.0
+    }
+   ]
+  },
+  "click-muted-3": {
+   "id": "click-muted-3",
+   "engine_category": "click-muted",
+   "label": "Muted click, felt",
+   "roles": [
+    "event card"
+   ],
+   "placements": [
+    {
+     "design": "timeline",
+     "design_label": "Chronological Timeline",
+     "export_name": "02_chronological_timeline_demo.mp4",
+     "at_s": 32.021,
+     "gain_db": -6.0
+    }
+   ]
+  },
+  "doc-1": {
+   "id": "doc-1",
+   "engine_category": "document",
+   "label": "Document reveal",
+   "roles": [
+    "hearing"
+   ],
+   "placements": [
+    {
+     "design": "legal",
+     "design_label": "Legal Proceedings",
+     "export_name": "04_legal_proceedings_demo.mp4",
+     "at_s": 58.608,
+     "gain_db": -10.0
+    }
+   ]
+  },
+  "doc-2": {
+   "id": "doc-2",
+   "engine_category": "document",
+   "label": "Document reveal, quick",
+   "roles": [
+    "stamp paper"
+   ],
+   "placements": [
+    {
+     "design": "legal",
+     "design_label": "Legal Proceedings",
+     "export_name": "04_legal_proceedings_demo.mp4",
+     "at_s": 51.878,
+     "gain_db": -10.0
+    }
+   ]
+  },
+  "impact-tr-1": {
+   "id": "impact-tr-1",
+   "engine_category": "transition-impact",
+   "label": "Transition impact",
+   "roles": [
+    "contradiction"
+   ],
+   "placements": [
+    {
+     "design": "contradiction",
+     "design_label": "Conflicting Accounts",
+     "export_name": "03_conflicting_accounts_demo.mp4",
+     "at_s": 46.367,
+     "gain_db": -9.0
+    }
+   ]
+  },
+  "impact-tr-2": {
+   "id": "impact-tr-2",
+   "engine_category": "transition-impact",
+   "label": "Transition impact, light",
+   "roles": [
+    "the answer"
+   ],
+   "placements": [
+    {
+     "design": "turning",
+     "design_label": "Case Turning Point",
+     "export_name": "06_case_turning_point_demo.mp4",
+     "at_s": 89.163,
+     "gain_db": -4.0
+    }
+   ]
+  },
+  "key-soft-1": {
+   "id": "key-soft-1",
+   "engine_category": "keyboard",
+   "label": "Keyboard key 1",
+   "roles": [
+    "typing"
+   ],
+   "placements": [
+    {
+     "design": "digital",
+     "design_label": "Evidence Analysis",
+     "export_name": "05_evidence_analysis_demo.mp4",
+     "at_s": 72.915,
+     "gain_db": -16.0
+    },
+    {
+     "design": "digital",
+     "design_label": "Evidence Analysis",
+     "export_name": "05_evidence_analysis_demo.mp4",
+     "at_s": 73.065,
+     "gain_db": -16.0
+    },
+    {
+     "design": "digital",
+     "design_label": "Evidence Analysis",
+     "export_name": "05_evidence_analysis_demo.mp4",
+     "at_s": 73.215,
+     "gain_db": -16.0
+    },
+    {
+     "design": "digital",
+     "design_label": "Evidence Analysis",
+     "export_name": "05_evidence_analysis_demo.mp4",
+     "at_s": 81.585,
+     "gain_db": -16.0
+    },
+    {
+     "design": "digital",
+     "design_label": "Evidence Analysis",
+     "export_name": "05_evidence_analysis_demo.mp4",
+     "at_s": 83.175,
+     "gain_db": -16.0
+    },
+    {
+     "design": "digital",
+     "design_label": "Evidence Analysis",
+     "export_name": "05_evidence_analysis_demo.mp4",
+     "at_s": 83.325,
+     "gain_db": -16.0
+    }
+   ]
+  },
+  "key-soft-3": {
+   "id": "key-soft-3",
+   "engine_category": "keyboard",
+   "label": "Keyboard key 3",
+   "roles": [
+    "typing"
+   ],
+   "placements": [
+    {
+     "design": "digital",
+     "design_label": "Evidence Analysis",
+     "export_name": "05_evidence_analysis_demo.mp4",
+     "at_s": 72.965,
+     "gain_db": -16.0
+    },
+    {
+     "design": "digital",
+     "design_label": "Evidence Analysis",
+     "export_name": "05_evidence_analysis_demo.mp4",
+     "at_s": 73.115,
+     "gain_db": -16.0
+    },
+    {
+     "design": "digital",
+     "design_label": "Evidence Analysis",
+     "export_name": "05_evidence_analysis_demo.mp4",
+     "at_s": 73.265,
+     "gain_db": -16.0
+    },
+    {
+     "design": "digital",
+     "design_label": "Evidence Analysis",
+     "export_name": "05_evidence_analysis_demo.mp4",
+     "at_s": 81.635,
+     "gain_db": -16.0
+    },
+    {
+     "design": "digital",
+     "design_label": "Evidence Analysis",
+     "export_name": "05_evidence_analysis_demo.mp4",
+     "at_s": 83.225,
+     "gain_db": -16.0
+    },
+    {
+     "design": "digital",
+     "design_label": "Evidence Analysis",
+     "export_name": "05_evidence_analysis_demo.mp4",
+     "at_s": 83.375,
+     "gain_db": -16.0
+    }
+   ]
+  },
+  "key-soft-5": {
+   "id": "key-soft-5",
+   "engine_category": "keyboard",
+   "label": "Keyboard key 5",
+   "roles": [
+    "typing"
+   ],
+   "placements": [
+    {
+     "design": "digital",
+     "design_label": "Evidence Analysis",
+     "export_name": "05_evidence_analysis_demo.mp4",
+     "at_s": 73.015,
+     "gain_db": -16.0
+    },
+    {
+     "design": "digital",
+     "design_label": "Evidence Analysis",
+     "export_name": "05_evidence_analysis_demo.mp4",
+     "at_s": 73.165,
+     "gain_db": -16.0
+    },
+    {
+     "design": "digital",
+     "design_label": "Evidence Analysis",
+     "export_name": "05_evidence_analysis_demo.mp4",
+     "at_s": 73.315,
+     "gain_db": -16.0
+    },
+    {
+     "design": "digital",
+     "design_label": "Evidence Analysis",
+     "export_name": "05_evidence_analysis_demo.mp4",
+     "at_s": 81.685,
+     "gain_db": -16.0
+    },
+    {
+     "design": "digital",
+     "design_label": "Evidence Analysis",
+     "export_name": "05_evidence_analysis_demo.mp4",
+     "at_s": 83.275,
+     "gain_db": -16.0
+    },
+    {
+     "design": "digital",
+     "design_label": "Evidence Analysis",
+     "export_name": "05_evidence_analysis_demo.mp4",
+     "at_s": 83.425,
+     "gain_db": -16.0
+    }
+   ]
+  },
+  "notify-1": {
+   "id": "notify-1",
+   "engine_category": "notification",
+   "label": "Digital notification, two notes",
+   "roles": [
+    "status"
+   ],
+   "placements": [
+    {
+     "design": "digital",
+     "design_label": "Evidence Analysis",
+     "export_name": "05_evidence_analysis_demo.mp4",
+     "at_s": 79.655,
+     "gain_db": -9.0
+    },
+    {
+     "design": "digital",
+     "design_label": "Evidence Analysis",
+     "export_name": "05_evidence_analysis_demo.mp4",
+     "at_s": 85.635,
+     "gain_db": -9.0
+    }
+   ]
+  },
+  "paper-1": {
+   "id": "paper-1",
+   "engine_category": "paper",
+   "label": "Paper movement",
+   "roles": [
+    "docket in"
+   ],
+   "placements": [
+    {
+     "design": "legal",
+     "design_label": "Legal Proceedings",
+     "export_name": "04_legal_proceedings_demo.mp4",
+     "at_s": 50.75,
+     "gain_db": -6.0
+    }
+   ]
+  },
+  "paper-2": {
+   "id": "paper-2",
+   "engine_category": "paper",
+   "label": "Paper movement, crisp",
+   "roles": [
+    "out"
+   ],
+   "placements": [
+    {
+     "design": "legal",
+     "design_label": "Legal Proceedings",
+     "export_name": "04_legal_proceedings_demo.mp4",
+     "at_s": 70.348,
+     "gain_db": -10.0
+    }
+   ]
+  },
+  "pop-soft-1": {
+   "id": "pop-soft-1",
+   "engine_category": "pop",
+   "label": "Soft pop, round",
+   "roles": [
+    "status chip"
+   ],
+   "placements": [
+    {
+     "design": "findings",
+     "design_label": "Investigative Findings",
+     "export_name": "01_investigative_findings_demo.mp4",
+     "at_s": 6.812,
+     "gain_db": -8.0
+    }
+   ]
+  },
+  "pop-soft-2": {
+   "id": "pop-soft-2",
+   "engine_category": "pop",
+   "label": "Soft pop, low",
+   "roles": [
+    "status chip"
+   ],
+   "placements": [
+    {
+     "design": "findings",
+     "design_label": "Investigative Findings",
+     "export_name": "01_investigative_findings_demo.mp4",
+     "at_s": 12.572,
+     "gain_db": -10.0
+    }
+   ]
+  },
+  "pop-soft-3": {
+   "id": "pop-soft-3",
+   "engine_category": "pop",
+   "label": "Soft pop, bright",
+   "roles": [
+    "status chip"
+   ],
+   "placements": [
+    {
+     "design": "findings",
+     "design_label": "Investigative Findings",
+     "export_name": "01_investigative_findings_demo.mp4",
+     "at_s": 16.602,
+     "gain_db": -8.0
+    }
+   ]
+  },
+  "pulse-low-2": {
+   "id": "pulse-low-2",
+   "engine_category": "pulse",
+   "label": "Low pulse, double",
+   "roles": [
+    "tracked"
+   ],
+   "placements": [
+    {
+     "design": "digital",
+     "design_label": "Evidence Analysis",
+     "export_name": "05_evidence_analysis_demo.mp4",
+     "at_s": 77.965,
+     "gain_db": -8.0
+    }
+   ]
+  },
+  "riser-2": {
+   "id": "riser-2",
+   "engine_category": "riser",
+   "label": "Cinematic riser, three seconds",
+   "roles": [
+    "tension into the answer"
+   ],
+   "placements": [
+    {
+     "design": "turning",
+     "design_label": "Case Turning Point",
+     "export_name": "06_case_turning_point_demo.mp4",
+     "at_s": 89.163,
+     "gain_db": -8.0
+    }
+   ]
+  },
+  "rwhoosh-1": {
+   "id": "rwhoosh-1",
+   "engine_category": "reverse-whoosh",
+   "label": "Reverse whoosh",
+   "roles": [
+    "out"
+   ],
+   "placements": [
+    {
+     "design": "findings",
+     "design_label": "Investigative Findings",
+     "export_name": "01_investigative_findings_demo.mp4",
+     "at_s": 19.992,
+     "gain_db": -8.0
+    },
+    {
+     "design": "digital",
+     "design_label": "Evidence Analysis",
+     "export_name": "05_evidence_analysis_demo.mp4",
+     "at_s": 88.015,
+     "gain_db": -10.0
+    }
+   ]
+  },
+  "rwhoosh-2": {
+   "id": "rwhoosh-2",
+   "engine_category": "reverse-whoosh",
+   "label": "Reverse whoosh, long",
+   "roles": [
+    "out"
+   ],
+   "placements": [
+    {
+     "design": "timeline",
+     "design_label": "Chronological Timeline",
+     "export_name": "02_chronological_timeline_demo.mp4",
+     "at_s": 38.041,
+     "gain_db": -9.0
+    },
+    {
+     "design": "turning",
+     "design_label": "Case Turning Point",
+     "export_name": "06_case_turning_point_demo.mp4",
+     "at_s": 100.813,
+     "gain_db": -9.0
+    }
+   ]
+  },
+  "rwhoosh-3": {
+   "id": "rwhoosh-3",
+   "engine_category": "reverse-whoosh",
+   "label": "Reverse whoosh, short",
+   "roles": [
+    "out"
+   ],
+   "placements": [
+    {
+     "design": "contradiction",
+     "design_label": "Conflicting Accounts",
+     "export_name": "03_conflicting_accounts_demo.mp4",
+     "at_s": 50.407,
+     "gain_db": -9.0
+    }
+   ]
+  },
+  "scan-1": {
+   "id": "scan-1",
+   "engine_category": "scan",
+   "label": "Digital scan",
+   "roles": [
+    "hud boot"
+   ],
+   "placements": [
+    {
+     "design": "digital",
+     "design_label": "Evidence Analysis",
+     "export_name": "05_evidence_analysis_demo.mp4",
+     "at_s": 70.708,
+     "gain_db": -10.0
+    }
+   ]
+  },
+  "thump-deep-2": {
+   "id": "thump-deep-2",
+   "engine_category": "thump",
+   "label": "Deep thump, short",
+   "roles": [
+    "stamp"
+   ],
+   "placements": [
+    {
+     "design": "legal",
+     "design_label": "Legal Proceedings",
+     "export_name": "04_legal_proceedings_demo.mp4",
+     "at_s": 51.858,
+     "gain_db": -3.0
+    }
+   ]
+  },
+  "tick-1": {
+   "id": "tick-1",
+   "engine_category": "tick",
+   "label": "Soft tick",
+   "roles": [
+    "date lands"
+   ],
+   "placements": [
+    {
+     "design": "timeline",
+     "design_label": "Chronological Timeline",
+     "export_name": "02_chronological_timeline_demo.mp4",
+     "at_s": 21.121,
+     "gain_db": -6.0
+    },
+    {
+     "design": "timeline",
+     "design_label": "Chronological Timeline",
+     "export_name": "02_chronological_timeline_demo.mp4",
+     "at_s": 26.511,
+     "gain_db": -6.0
+    },
+    {
+     "design": "timeline",
+     "design_label": "Chronological Timeline",
+     "export_name": "02_chronological_timeline_demo.mp4",
+     "at_s": 32.381,
+     "gain_db": -6.0
+    }
+   ]
+  },
+  "tick-seq-1": {
+   "id": "tick-seq-1",
+   "engine_category": "tick",
+   "label": "Ticking, four seconds",
+   "roles": [
+    "date roll"
+   ],
+   "placements": [
+    {
+     "design": "turning",
+     "design_label": "Case Turning Point",
+     "export_name": "06_case_turning_point_demo.mp4",
+     "at_s": 89.413,
+     "gain_db": -14.0
+    }
+   ]
+  },
+  "type-strike-1": {
+   "id": "type-strike-1",
+   "engine_category": "typewriter",
+   "label": "Typewriter key 1",
+   "roles": [
+    "charge typed"
+   ],
+   "placements": [
+    {
+     "design": "legal",
+     "design_label": "Legal Proceedings",
+     "export_name": "04_legal_proceedings_demo.mp4",
+     "at_s": 62.438,
+     "gain_db": -6.0
+    }
+   ]
+  },
+  "type-strike-2": {
+   "id": "type-strike-2",
+   "engine_category": "typewriter",
+   "label": "Typewriter key 2",
+   "roles": [
+    "charge typed"
+   ],
+   "placements": [
+    {
+     "design": "legal",
+     "design_label": "Legal Proceedings",
+     "export_name": "04_legal_proceedings_demo.mp4",
+     "at_s": 64.168,
+     "gain_db": -6.0
+    }
+   ]
+  },
+  "type-strike-4": {
+   "id": "type-strike-4",
+   "engine_category": "typewriter",
+   "label": "Typewriter key 4",
+   "roles": [
+    "judge"
+   ],
+   "placements": [
+    {
+     "design": "legal",
+     "design_label": "Legal Proceedings",
+     "export_name": "04_legal_proceedings_demo.mp4",
+     "at_s": 56.568,
+     "gain_db": -8.0
+    }
+   ]
+  },
+  "whoosh-dir-r": {
+   "id": "whoosh-dir-r",
+   "engine_category": "whoosh",
+   "label": "Whoosh, left to right",
+   "roles": [
+    "rail",
+    "route step"
+   ],
+   "placements": [
+    {
+     "design": "timeline",
+     "design_label": "Chronological Timeline",
+     "export_name": "02_chronological_timeline_demo.mp4",
+     "at_s": 20.383,
+     "gain_db": -7.0
+    },
+    {
+     "design": "digital",
+     "design_label": "Evidence Analysis",
+     "export_name": "05_evidence_analysis_demo.mp4",
+     "at_s": 74.865,
+     "gain_db": -10.0
+    }
+   ]
+  },
+  "whoosh-mid-1": {
+   "id": "whoosh-mid-1",
+   "engine_category": "whoosh",
+   "label": "Whoosh, medium",
+   "roles": [
+    "panel in"
+   ],
+   "placements": [
+    {
+     "design": "findings",
+     "design_label": "Investigative Findings",
+     "export_name": "01_investigative_findings_demo.mp4",
+     "at_s": 0.0,
+     "gain_db": -6.0
+    }
+   ]
+  },
+  "whoosh-short-1": {
+   "id": "whoosh-short-1",
+   "engine_category": "whoosh",
+   "label": "Whoosh, short",
+   "roles": [
+    "halves in"
+   ],
+   "placements": [
+    {
+     "design": "contradiction",
+     "design_label": "Conflicting Accounts",
+     "export_name": "03_conflicting_accounts_demo.mp4",
+     "at_s": 38.375,
+     "gain_db": -8.0
+    }
+   ]
+  },
+  "whoosh-short-2": {
+   "id": "whoosh-short-2",
+   "engine_category": "whoosh",
+   "label": "Whoosh, short, airy",
+   "roles": [
+    "halves in"
+   ],
+   "placements": [
+    {
+     "design": "contradiction",
+     "design_label": "Conflicting Accounts",
+     "export_name": "03_conflicting_accounts_demo.mp4",
+     "at_s": 38.495,
+     "gain_db": -10.0
+    }
+   ]
+  }
+ },
+ "extra_design_cues": [
+  {
+   "design": "proposed_expansion",
+   "at_s": 0.08,
+   "id": "paper-1",
+   "gain_db": -2.0,
+   "role": "v1 in"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 0.55,
+   "id": "doc-1",
+   "gain_db": -3.0,
+   "role": "v1 card"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 1.35,
+   "id": "tick-1",
+   "gain_db": -4.0,
+   "role": "v1 item"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 0.12,
+   "id": "rwhoosh-1",
+   "gain_db": -2.0,
+   "role": "card entrance"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 0.35,
+   "id": "doc-1",
+   "gain_db": -2.0,
+   "role": "portrait lock"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 1.15,
+   "id": "tick-1",
+   "gain_db": -3.0,
+   "role": "row 1"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 1.85,
+   "id": "tick-2",
+   "gain_db": -3.0,
+   "role": "row 2"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 2.55,
+   "id": "tick-1",
+   "gain_db": -3.0,
+   "role": "row 3"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 3.25,
+   "id": "tick-2",
+   "gain_db": -3.0,
+   "role": "row 4"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 4.15,
+   "id": "impact-tr-1",
+   "gain_db": -1.0,
+   "role": "status stamp"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 0.1,
+   "id": "scan-1",
+   "gain_db": -2.5,
+   "role": "dispatch header"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 0.55,
+   "id": "click-mech-1",
+   "gain_db": -2.0,
+   "role": "tape engage"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 0.9,
+   "id": "pulse-low-2",
+   "gain_db": -4.0,
+   "role": "waveform bed"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 2.55,
+   "id": "tick-1",
+   "gain_db": -4.0,
+   "role": "gate four highlight"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 4.15,
+   "id": "tick-2",
+   "gain_db": -3.5,
+   "role": "floodlights highlight"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 5.25,
+   "id": "click-mech-2",
+   "gain_db": -2.0,
+   "role": "tape stop"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 0.1,
+   "id": "rwhoosh-2",
+   "gain_db": -2.5,
+   "role": "panel open"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 0.95,
+   "id": "notify-1",
+   "gain_db": -2.5,
+   "role": "msg 1"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 2.25,
+   "id": "click-muted-1",
+   "gain_db": -1.5,
+   "role": "msg 2"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 3.6,
+   "id": "notify-1",
+   "gain_db": -2.0,
+   "role": "msg 3"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 4.95,
+   "id": "bass-hit-1",
+   "gain_db": -2.0,
+   "role": "device powered off alert"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 0.1,
+   "id": "whoosh-mid-1",
+   "gain_db": -2.5,
+   "role": "map grid open"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 0.55,
+   "id": "tick-1",
+   "gain_db": -2.5,
+   "role": "stop 1"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 1.95,
+   "id": "tick-2",
+   "gain_db": -2.5,
+   "role": "stop 2"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 3.25,
+   "id": "impact-tr-2",
+   "gain_db": -2.0,
+   "role": "stop 3 lock"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 4.2,
+   "id": "thump-deep-1",
+   "gain_db": -1.5,
+   "role": "alibi discrepancy bar"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 0.1,
+   "id": "paper-2",
+   "gain_db": -2.0,
+   "role": "audit open"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 0.75,
+   "id": "doc-1",
+   "gain_db": -2.5,
+   "role": "node 1"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 1.85,
+   "id": "doc-2",
+   "gain_db": -2.5,
+   "role": "node 2"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 2.95,
+   "id": "thump-deep-2",
+   "gain_db": -2.0,
+   "role": "node 3 total"
+  },
+  {
+   "design": "proposed_expansion",
+   "at_s": 4.15,
+   "id": "impact-tr-1",
+   "gain_db": -1.5,
+   "role": "12 days before flag"
+  }
+ ]
+}

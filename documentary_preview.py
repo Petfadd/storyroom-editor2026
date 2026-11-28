@@ -186,14 +186,115 @@ def build(root,project,plan,dest,allow_tail=False,progress=lambda *x:None,width=
         perflog.record('preview.encode_parts',_time.monotonic()-_began,parts=len(parts),workers=_piece_workers())
         listing=work/'clips.txt';listing.write_text(''.join("file '"+str(p).replace("'","'\\''")+"'\n" for p in clips),encoding='utf-8')
         picture=work/'picture.mp4';_run([ff,'-hide_banner','-loglevel','error','-y','-f','concat','-safe','0','-i',str(listing),'-c','copy',str(picture)])
-        duration=sum(x['frames'] for x in parts)/30;result=work/'result.mp4';cmd=[ff,'-hide_banner','-loglevel','error','-y','-i',str(picture),'-i',str(audio),'-map','0:v:0','-map','1:a:0','-c:v','copy']
+        duration=sum(x['frames'] for x in parts)/30
+        # The review preview is the picture the editor promises: the same name labels, SFX
+        # and motion graphics the export draws, composited with the same functions, so the
+        # reviewer never signs off on a cut-only approximation of the film.
+        composed=_compose_overlays(root,project,plan,picture,work,duration,width,height)
+        if composed is not None:
+            picture=composed
+        # Place every timeline sound on the review's own clock (manual clips, overridden
+        # automatic cues and the editorial accents), exactly as the export mixes them.
+        audio_src=audio
+        mixed=_mix_preview_sfx(root,project,audio,work,duration)
+        if mixed is not None:
+            audio_src=mixed
+        result=work/'result.mp4';cmd=[ff,'-hide_banner','-loglevel','error','-y','-i',str(picture),'-i',str(audio_src),'-map','0:v:0','-map','1:a:0','-c:v','copy']
         if tail>.001:cmd+=['-af',f'apad=pad_dur={tail:.6f}']
         cmd+=['-c:a','aac','-b:a','160k','-t',f'{duration:.6f}','-movflags','+faststart',str(result)];_run(cmd)
         with av.open(str(result)) as media:
             actual=media.streams.video[0].frames
             if actual!=sum(x['frames'] for x in parts):raise ValueError('The review preview frame count is incorrect.')
         result.replace(dest)
-    progress(len(parts),len(parts));return {'duration_s':duration,'picture_tail_s':max(0,tail),'audio_processing_version':AUDIO_PROCESSING_VERSION,'narration_lufs':audio_result['narration_lufs'],'sound_bite_levels':audio_result['sound_bite_levels'],'renderer':'legacy_cut_only','rendered_transitions':False}
+    progress(len(parts),len(parts));return {'duration_s':duration,'picture_tail_s':max(0,tail),'audio_processing_version':AUDIO_PROCESSING_VERSION,'narration_lufs':audio_result['narration_lufs'],'sound_bite_levels':audio_result['sound_bite_levels'],'renderer':'cut_only_with_overlays','rendered_transitions':False,
+                'overlays_rendered':bool(composed is not None),'sfx_mixed':bool(mixed is not None)}
+
+
+def _compose_overlays(root, project, plan, picture, work, duration_s, width, height):
+    """Draw name labels, person cards, CTA, stickers, motion graphics and the watermark
+    over the cut-only review picture. Returns the composed file, or None when the film has
+    nothing to draw — in which case the review is exactly the cut picture."""
+    ff=imageio_ffmpeg.get_ffmpeg_exe()
+    from fractions import Fraction
+    rate=Fraction(30,1)
+    total_frames=int(round(float(duration_s)*30))
+    if total_frames<=0:
+        return None
+    start=1; inputs=[]; steps=[]; current='base'
+    try:
+        from person_overlays import render_filters as person_render_filters
+        p_in,p_steps,_p_n=person_render_filters(project,root,plan,width,height,rate,work,start)
+    except Exception:
+        p_in,p_steps=[],[]
+    if p_steps:
+        inputs+=p_in; steps+=p_steps; start+=p_in.count('-i'); current='cards'
+    try:
+        from channel_cta import render_filters as cta_render_filters
+        c_in,c_steps,_c_n=cta_render_filters(project,root,plan,width,height,rate,work,start,
+                                             input_label=current)
+    except Exception:
+        c_in,c_steps=[],[]
+    if c_steps:
+        inputs+=c_in; steps+=c_steps; start+=c_in.count('-i'); current='cta'
+    try:
+        from stickers import render_filters as sticker_render_filters
+        s_in,s_steps,_s_n=sticker_render_filters(project,root,width,height,rate,work,start,
+                                                 input_label=current)
+    except Exception:
+        s_in,s_steps=[],[]
+    if s_steps:
+        inputs+=s_in; steps+=s_steps; start+=s_in.count('-i'); current='stk'
+    try:
+        from motion_render import render_filters as mg_render_filters
+        m_in,m_steps,_m_n=mg_render_filters(project,root,width,height,rate,work,start,
+                                            input_label=current)
+    except Exception:
+        m_in,m_steps=[],[]
+    if m_steps:
+        inputs+=m_in; steps+=m_steps; start+=m_in.count('-i'); current='mg'
+    try:
+        from watermark import render_filters as wm_render_filters
+        w_in,w_steps=wm_render_filters(project,root,width,height,rate,work,start,
+                                       total_frames,0,current)
+    except Exception:
+        w_in,w_steps=[],[]
+    if w_steps:
+        inputs+=w_in; steps+=w_steps; current='wm'
+    if not steps:
+        return None
+    out=work/'picture-overlays.mp4'
+    graph=';'.join([f'[0:v]null[base]']+steps)
+    cmd=[ff,'-hide_banner','-loglevel','error','-y','-i',str(picture)]
+    if inputs:cmd+=inputs
+    cmd+=['-filter_complex',graph,'-map',f'[{current}]','-frames:v',str(total_frames),
+          '-c:v','libx264','-preset','ultrafast','-crf','20','-threads','2','-pix_fmt','yuv420p',str(out)]
+    _run(cmd)
+    with av.open(str(out)) as media:
+        if not media.streams.video or media.streams.video[0].frames!=total_frames:
+            raise ValueError('The review overlay pass did not produce the exact frame count.')
+    return out
+
+
+def _mix_preview_sfx(root, project, audio, work, duration_s):
+    """Mix the film's sound design into the review audio, or None when there is none."""
+    from pathlib import Path as _P
+    try:
+        import name_label_engine as NLE
+        from motion_sfx import mix_project_sfx_with_master_audio
+    except Exception:
+        return None
+    has_mg=bool((project.get('motion_graphics') or {}).get('enabled'))
+    has_tr=any((s.get('transition') or 'cut')!='cut' and s.get('transition_audio','clean') not in ('clean','muted','')
+               for s in (project.get('scenes') or []))
+    has_nl=bool(NLE.default_label_settings(project).get('sfx_enabled'))
+    if not (has_mg or has_tr or has_nl):
+        return None
+    out=_P(work)/'review-audio-with-sfx.wav'
+    try:
+        mixed=mix_project_sfx_with_master_audio(project,_P(root),_P(audio),float(duration_s),out)
+    except Exception:
+        return None
+    return mixed if mixed is not None and _P(mixed).is_file() else None
 
 
 def preview_size(project):

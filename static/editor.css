@@ -752,7 +752,7 @@
    1px gap and none: any padding here would make these columns a few pixels wider
    than the ones they are supposed to sit on, and the name would drift off the line
    by exactly that amount. The two end groups carry their own inset instead. */
-.topbar{display:grid;grid-template-columns:auto minmax(0,1fr) auto;
+.topbar{display:grid;grid-template-columns:var(--pane-columns);
   grid-template-rows:100%;
   padding:0;column-gap:12px;row-gap:0;align-items:center;overflow:hidden}
 .head-left{grid-column:1;grid-row:1;display:flex;align-items:center;gap:10px;min-width:0;padding-left:14px;flex:0 0 auto}
@@ -1654,7 +1654,10 @@
 .sf-empty strong,.filters-empty strong,.sfx-empty strong{color:#dbe4f0}
 
 /* ---- SFX pack controls (download / upload) ---- */
-.sfx-pack-controls{display:flex;gap:6px;align-items:center}
+.sfx-pack-controls{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.sfx-sort{display:flex;gap:4px;align-items:center;font-size:10px;color:#93a3ba}
+.sfx-sort select{padding:4px 6px;border-radius:5px;border:1px solid #354358;background:#121823;color:#e6eef9;font-size:10px}
+.sfx-item-badge.builtin[title^="Engine"]{border-color:#3d6b9c;color:#9fc3ee}
 .sfx-download-btn{padding:5px 10px;border-radius:6px;border:1px solid #354358;background:#121823;color:#a8b8d0;font-size:10.5px;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
 .sfx-download-btn:hover{border-color:#749dff;color:#fff}
 .sfx-download-btn:disabled{opacity:.6;cursor:not-allowed}

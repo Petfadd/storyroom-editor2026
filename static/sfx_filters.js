@@ -27,6 +27,9 @@
     sfxSounds: [],        // all library sounds (from /api/sfx/library)
     sfxCategory: 'All',   // current filter category
     sfxQuery: '',         // current search query
+    sfxSort: 'default',   // optional ordering of the one flat list
+    sfxExcluded: [],      // mixes refused by the library and why (for the status panel)
+    sfxPackVersion: 2,
     filterList: [],       // all colour filters (from /api/projects/<pid>/filters)
     globalFilter: null,   // project-wide color filter
     previewAudio: null,   // single-sound independent preview <audio>
@@ -68,7 +71,27 @@
     return res.text();
   }
 
-  function escHtml(t) {
+  // The recorded origin is a full sentence (which engine recipe rendered the sound, which
+// stem file and window it was isolated from). The row needs a readable summary, so this
+// states the same fact in a few words and the untouched sentence stays in the hover
+// title. Truncating the prose produced fragments like "storyroom_kit/sfxlib.p…", which
+// tells a reviewer nothing.
+function shortOrigin(full) {
+  const text = String(full || '').trim();
+  if (!text) return '';
+  let m = text.match(/recipe\s+"([^"]+)"/i);
+  if (m) return 'Approved engine · ' + m[1];
+  m = text.match(/_synth_editorial_accent\(\s*"([^"]+)"\s*\)/i);
+  if (m) return 'Editorial accent · ' + m[1];
+  m = text.match(/isolated from\s+([^\s(]+)\s*\(([\d.]+)/i);
+  if (m) return 'Isolated from ' + m[1] + ' @ ' + m[2] + 's';
+  m = text.match(/^Rendered by the approved engine(?::\s*([^.]+))?/i);
+  if (m) return 'Approved engine' + (m[1] ? ' · ' + m[1].trim() : '');
+  const clause = (text.split(/(?:\. |\u2014 )/)[0] || '').replace(/\.$/, '');
+  return clause.length > 72 ? clause.slice(0, 69).replace(/[\s,(]+$/, '') + '…' : clause;
+}
+
+function escHtml(t) {
     const d = document.createElement('div');
     d.textContent = t == null ? '' : t;
     return d.innerHTML;
@@ -149,18 +172,46 @@
     if (state.packDownloading) return;
     state.packDownloading = true;
     showPackProgress(true);
-    setPackProgress(0, 0, 'Starting…');
+    setPackProgress(0, 0, 'Checking the installed pack…');
     try {
-      const res = await api('/api/sfx/pack/download-repair', { method: 'POST' });
-      setPackProgress(res.skipped + res.repaired + res.failed.length, res.total_entries, 'Done');
-      const msg = `Library restored: ${res.skipped} valid, ${res.repaired} repaired${res.failed.length ? ', ' + res.failed.length + ' failed' : ''}`;
-      toast(msg, res.failed.length ? 'warn' : '');
+      const res = await api('/api/sfx/pack/download-repair', { method: 'POST', body: {} });
+      const failed = (res.failed || []).length;
+      setPackProgress((res.already_valid || 0) + (res.restored || 0), res.total_entries || 0, 'Done');
+      if (res.error) {
+        // Honest failure: no synthesis fallback, no checksum rewrites.
+        toast('Restore could not finish: ' + res.error, 'error');
+      } else {
+        const from = res.source ? ` from the ${res.source}` : '';
+        const msg = `Pack v${res.manifest_version || 2}${from}: ${res.already_valid} already correct, ` +
+          `${res.restored} restored${failed ? ', ' + failed + ' still failing' : ''}`;
+        toast(msg, failed ? 'warn' : '');
+      }
       await renderSfxPane();
     } catch (e) {
       toast('Library restore failed: ' + e.message, 'error');
     } finally {
       state.packDownloading = false;
       setTimeout(() => showPackProgress(false), 800);
+    }
+  }
+
+  async function showPackStatus() {
+    try {
+      const st = await api('/api/sfx/pack/status');
+      const problems = Object.keys(st.problems || {}).length;
+      const lines = [
+        `Pack v${st.pack_version} · reference manifest v${st.reference_manifest_version}`,
+        `${st.integrity_ok}/${st.total_entries} files match their approved checksums` +
+          (problems ? ` · ${problems} need restoring` : ''),
+        st.offline_available ? 'Official pack is bundled: restore works offline.'
+          : 'Official pack is not bundled: restore will download it from ' + st.release_url,
+      ];
+      const ex = (state.sfxExcluded || []);
+      if (ex.length) lines.push(`${ex.length} complete mixes are excluded from this list: ` +
+        ex.map(e => e.name).join(', '));
+      toast(lines.join(' — '), problems ? 'warn' : '');
+    } catch (e) {
+      toast('Could not read pack status: ' + e.message, 'error');
     }
   }
 
@@ -188,6 +239,8 @@
     try {
       const data = await api('/api/sfx/library');
       state.sfxSounds = data.sounds || [];
+      state.sfxExcluded = data.excluded_from_library || [];
+      state.sfxPackVersion = data.pack_version || 2;
     } catch (e) {
       toast('Could not load SFX library: ' + e.message, 'error');
       return;
@@ -208,8 +261,13 @@
     if (q) filtered = filtered.filter(s =>
       (s.name || '').toLowerCase().includes(q) ||
       (s.category || '').toLowerCase().includes(q) ||
-      (s.origin || '').toLowerCase().includes(q)
+      (s.origin || '').toLowerCase().includes(q) ||
+      (s.provenance_label || '').toLowerCase().includes(q) ||
+      (s.source_file || '').toLowerCase().includes(q)
     );
+    // One continuous list: optional sort only, never folders or collapsible groups.
+    if (state.sfxSort === 'name') filtered = filtered.slice().sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    else if (state.sfxSort === 'duration') filtered = filtered.slice().sort((a, b) => (a.duration_s || 0) - (b.duration_s || 0));
 
     if (filtered.length === 0) {
       listEl.hidden = true;
@@ -233,18 +291,29 @@
       }).join('');
 
       const isBuiltIn = s.built_in;
+      const provenance = s.provenance_label || (s.custom ? 'User import' : '');
+      // A one-line origin: the full recorded sentence (engine recipe, stem file and
+      // timestamps) is kept intact as the hover title, and its first clause is what the
+      // row shows. Printing the whole paragraph in a 9 px clipped line showed the
+      // reviewer a sentence fragment instead of where the sound came from.
+      const originFull = String(s.origin || '');
+      const originShort = shortOrigin(originFull);
+      const integrity = s.missing ? ' · missing — Restore Library'
+        : (s.verified === false ? ' · checksum mismatch — Restore Library' : '');
       item.innerHTML =
         `<div class="sfx-item-wave">${bars}</div>` +
         `<div style="flex:1;min-width:0">` +
         `<div style="font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(s.name || '')}</div>` +
-        `<div style="font-size:9px;color:#93a3ba;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(s.category || '')} · ${escHtml(s.origin || '')}</div>` +
+        `<div style="font-size:9px;color:#93a3ba;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(s.category || '')}${provenance ? ' · ' + escHtml(provenance) : ''}` +
+        `${s.duration_s ? ' · ' + Number(s.duration_s).toFixed(2) + 's' : ''}${escHtml(integrity)}</div>` +
+        (originShort ? `<div style="font-size:9px;color:#6f7f95;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${escHtml(originFull)}">${escHtml(originShort)}</div>` : '') +
         `</div>` +
         `<div class="sfx-item-actions">` +
         `<button type="button" class="sfx-item-play" title="Preview" onclick="event.stopPropagation();sfxFilters.playSound('${escHtml(s.id)}',this.closest('.sfx-item'))">▶</button>` +
         `<button type="button" class="sfx-item-fav ${s.favourite ? 'is-on' : ''}" title="${s.favourite ? 'Unfavourite' : 'Favourite'}" onclick="event.stopPropagation();sfxFilters.toggleFavorite('${escHtml(s.id)}')">${s.favourite ? '★' : '☆'}</button>` +
         `<button type="button" class="sfx-item-add" title="Add to timeline" onclick="event.stopPropagation();sfxFilters.addSfxToTimeline('${escHtml(s.id)}', '${escHtml(s.name)}', ${parseFloat(s.duration_s) || 0.5})">+</button>` +
         `</div>` +
-        `<span class="sfx-item-badge ${s.custom ? 'custom' : ''} ${isBuiltIn ? 'builtin' : ''}">${isBuiltIn ? 'Built-in' : 'Custom'}</span>`;
+        `<span class="sfx-item-badge ${s.custom ? 'custom' : ''} ${isBuiltIn ? 'builtin' : ''}" title="${escHtml(provenance)}">${s.missing ? 'Missing' : escHtml(provenance || (isBuiltIn ? 'Built-in' : 'Custom'))}</span>`;
 
       item.onclick = () => {
         if (state.previewSoundId === s.id) { stopPreview(); return; }
@@ -292,6 +361,9 @@
   window.sfxFilters = {
     renderSfxPane,
     searchSounds(q) { state.sfxQuery = q; renderSfxList(document.getElementById('sfx-list'), document.getElementById('sfx-empty')); },
+    setSort(kind) { state.sfxSort = kind || 'default'; renderSfxList(document.getElementById('sfx-list'), document.getElementById('sfx-empty')); },
+    showPackStatus,
+    downloadRepairPack,
     setCategory(cat) {
       state.sfxCategory = cat;
       document.querySelectorAll('.sfx-chip').forEach(c => c.classList.toggle('is-on', c.dataset.cat === cat));

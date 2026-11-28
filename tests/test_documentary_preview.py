@@ -87,3 +87,96 @@ class BuiltBeatStoryboardPreviewRegression(unittest.TestCase):
         self.p['scenes'][1]['asset_id']='s2'
         with self.assertRaisesRegex(ValueError,'correct source audio range'):
             picture_plan(self.p,self.plan)
+
+
+class ReviewPreviewDrawsApprovedOverlays(unittest.TestCase):
+    """The cut-only review must not be an approximation of the film.
+
+    The legacy preview path used to encode the picture alone: every name label, person
+    card, CTA, sticker, motion graphic and the watermark were missing, so a reviewer
+    signed off on a cut-only cut of a fully designed film. This runs the real review
+    builder and proves the label ink reaches the review file's pixels, and that the
+    review reports what it did.
+    """
+
+    def test_manual_name_label_is_drawn_in_the_review(self):
+        import tempfile, subprocess
+        from pathlib import Path
+        import imageio_ffmpeg, av, numpy as np
+        import name_label_engine as NLE
+        from documentary_preview import build
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for sub in ('sources', 'inputs', 'renders'):
+                (root / sub).mkdir()
+            ff = imageio_ffmpeg.get_ffmpeg_exe()
+            # The uploaded source carries its own audio, as a real interview clip does.
+            subprocess.run([ff, '-v', 'error', '-y',
+                            '-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=30:d=4',
+                            '-f', 'lavfi', '-i', 'sine=frequency=880:duration=4:sample_rate=48000',
+                            '-c:v', 'libx264', '-threads', '2', '-c:a', 'aac', '-shortest',
+                            str(root / 'sources/video.mp4')], check=True)
+            subprocess.run([ff, '-v', 'error', '-y', '-f', 'lavfi',
+                            '-i', 'sine=frequency=440:duration=4:sample_rate=48000',
+                            '-c:a', 'pcm_s16le', str(root / 'inputs/voice.wav')], check=True)
+            project = {
+                'voiceover': {'path': 'inputs/voice.wav', 'name': 'voice.wav', 'duration': 4},
+                'assets': [{'id': 'a', 'kind': 'video', 'name': 'video.mp4',
+                            'path': 'sources/video.mp4', 'duration': 4, 'revision': 'v'}],
+                'scenes': [{'frame_in': 0, 'frame_out': 120, 'asset_id': 'a', 'in_s': 0}],
+                # One producer-placed label: deterministic, and it does not depend on
+                # speaker verification the way an automatic introduction does.
+                'animated_name_labels': [{
+                    'id': 'nl_manual_test', 'origin': 'manual', 'name': 'Ada Okafor',
+                    'role': 'Investigative Reporter', 'start_s': 0.8, 'duration_s': 2.4,
+                    'design': 'cinematic_editorial', 'position': 'lower_left'}],
+                'person_overlay_settings': {'name_labels': {
+                    'enabled': True, 'default_design': 'auto_vary'}},
+            }
+            # The legacy review path requires one bite (it exists to let a reviewer hear
+            # the cut against the narration). The bite is cut from the same upload.
+            from documentary import validate_bite
+            asset = project['assets'][0]
+            scene = {'frame_in': 0, 'frame_out': 120, 'asset_id': 'a', 'in_s': 0}
+            bite = validate_bite(project, root, {
+                'asset_id': 'a', 'pause_s': 1.0, 'source_in_s': 2.5,
+                'source_out_s': 3.5}, lambda _p: True)
+            plan = {'version': 1, 'revision': 1, 'bites': [bite]}
+            project['scenes'] = [
+                {'frame_in': 0, 'frame_out': 30, 'asset_id': 'a', 'in_s': 0},
+                {'frame_in': 30, 'frame_out': 60, 'asset_id': 'a', 'in_s': 2.5},
+                {'frame_in': 60, 'frame_out': 120, 'asset_id': 'a', 'in_s': 1.0}]
+            labels = NLE.plan_animated_name_labels(project, root)
+            self.assertEqual([lb['name'] for lb in labels], ['Ada Okafor'],
+                             'the planner must carry the manual label into the review')
+
+            out = root / 'renders/review.mp4'
+            result = build(root, project, plan, out)
+            self.assertTrue(result['overlays_rendered'],
+                            'the review must report that it drew the film overlays')
+
+            def frame(path, index):
+                with av.open(str(path)) as media:
+                    for i, f in enumerate(media.decode(video=0)):
+                        if i == index:
+                            return f.to_ndarray(format='rgb24').astype(np.int16)
+                raise AssertionError(f'frame {index} missing from {path.name}')
+
+            ink = np.asarray(NLE.render_name_label_frame(labels[0], 1.2, 640, 360)
+                             .convert('RGBA'))[..., 3] > 8
+            self.assertTrue(ink.any(), 'the design must render visible ink')
+            # Compare a labelled frame with the same frame from a label-free review.
+            project['person_overlay_settings']['name_labels']['enabled'] = False
+            plain = root / 'renders/review-labels-off.mp4'
+            build(root, project, plan, plain)
+            with_labels = frame(out, 60)
+            without = frame(plain, 60)
+            delta = np.abs(with_labels - without)
+            changed = float(delta[ink].mean())
+            self.assertGreater(changed, 8.0,
+                               f'the review drew no label ink ({changed:.1f} levels)')
+            # The change must be real ink, not encoder rounding: a drawn label moves
+            # pixels by tens of levels and touches thousands of them.
+            self.assertGreater(int((delta > 8).any(axis=2).sum()), 1000,
+                               'too few pixels changed for a drawn name label')

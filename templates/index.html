@@ -60,7 +60,15 @@
         <button class="sfx-chip" data-cat="Favourites" onclick="sfxFilters.setCategory('Favourites')">★ Favourites</button>
       </div>
       <div class="sfx-pack-controls">
-        <button type="button" class="button secondary sfx-download-btn" id="sfx-download-btn" title="Download/restore built-in SFX library"><span>⬇</span> Restore Library</button>
+        <button type="button" class="button secondary sfx-download-btn" id="sfx-download-btn" title="Restore the official SFX pack and verify every checksum"><span>⬇</span> Restore Library</button>
+        <button type="button" class="button secondary" id="sfx-status-btn" onclick="sfxFilters.showPackStatus()" title="What is installed, where it came from, and what needs restoring">Status</button>
+        <label class="sfx-sort" title="Order the one continuous list"><span>Sort</span>
+          <select id="sfx-sort" onchange="sfxFilters.setSort(this.value)">
+            <option value="default">Default</option>
+            <option value="name">Name A–Z</option>
+            <option value="duration">Shortest first</option>
+          </select>
+        </label>
         <button type="button" class="button secondary sfx-upload-btn" onclick="document.getElementById('sfx-file-input').click()"><span>+</span> Upload</button>
       </div>
       <input type="file" id="sfx-file-input" multiple accept=".wav,.mp3,.m4a,.aac,.flac,.ogg" hidden onchange="sfxFilters.uploadCustomSfx(this.files)">

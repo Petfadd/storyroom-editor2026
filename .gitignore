@@ -10,3 +10,8 @@ __pycache__/
 
 # Machine-local settings (cache location, proxy quality)
 settings.json
+
+# Generated at runtime: colour LUTs are built on first use, not shipped
+data/color_luts/
+# Local performance samples from this machine, not product data
+perf_logs/
