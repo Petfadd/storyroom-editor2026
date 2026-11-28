@@ -14,6 +14,7 @@ import av
 import imageio_ffmpeg
 from documentary import annotate_plan, build_timeline
 from documentary_audio import build_audio
+from color_filters import resolve_scene_filter, resolve_composition_filter, ffmpeg_lut_filter_expr
 # `ultrafast` is not just faster, it is far larger: on this project's footage it
 # wrote 4.3x the bytes of `veryfast` at the same CRF, because it drops the
 # compression tools and falls back to the Constrained Baseline profile. The
@@ -43,12 +44,10 @@ from strict_cuts import inspect_video
 
 
 def _low_priority():
-    """Below-normal priority: a render uses the spare power, never the PC's attention."""
-    import os, sys
+    """Below-normal priority without `preexec_fn` (safe for multi-threaded Python via `posix_spawn`)."""
+    import sys
     if sys.platform == 'win32':
         return {'creationflags': getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0x4000) | getattr(subprocess, 'CREATE_NO_WINDOW', 0)}
-    if hasattr(os, 'nice'):
-        return {'preexec_fn': lambda: os.nice(5)}
     return {}
 
 
@@ -169,8 +168,19 @@ def _boundary_transitions(project, spans):
     out = {}
     for i in range(1, len(spans)):
         # A cutaway is an editorial switch inside ONE uninterrupted audio beat.
-        # Do not inherit a scene-level dissolve across its entry or return.
+        # Do not inherit a scene-level dissolve across its entry or return; apply ONLY
+        # an explicit cutaway transition_in / transition_out if chosen by the editor.
         if spans[i - 1].get('cutaway_id') or spans[i].get('cutaway_id'):
+            cw_key = (
+                spans[i].get('cutaway_transition_in')
+                if spans[i].get('cutaway_id')
+                else spans[i - 1].get('cutaway_transition_out')
+            ) or 'cut'
+            if transitions.is_transition(cw_key):
+                cw_frames = 8 if cw_key == 'fadefast' else 12
+                cw_n = min(cw_frames, spans[i]['source_frame_count'] - 1, 24)
+                if cw_n >= 2:
+                    out[i] = (cw_key, cw_n)
             continue
         scene = scenes.get((spans[i - 1].get('scene_ids') or [None])[-1]) or {}
         key = scene.get('transition') or 'cut'
@@ -186,11 +196,17 @@ def _boundary_transitions(project, spans):
 _NO_SEEK = object()
 
 
-def _span_filters(span, first, count, width, height, fps, rate, enhance_picture, tail=False, seek_offset=_NO_SEEK, still=False):
+def _span_filters(span, first, count, width, height, fps, rate, enhance_picture, tail=False, seek_offset=_NO_SEEK, still=False, color_filter=None, cf_tag='0'):
     """Filters for `count` output frames of a span, starting `first` frames into it.
 
     `first` may run past the span's own end (the outgoing side of a transition); the
     source's following frames are used, and its last frame is held if it ends first.
+
+    `color_filter` (a normalised spec from `color_filters.resolve_scene_filter`) is
+    applied as FFmpeg `lut3d` + exact intensity blend AFTER scale/crop/enhance and
+    BEFORE the time-base reset, so the footage-only `[p]` layer is graded without
+    touching overlays.  `cf_tag` makes the split/blend labels unique when several
+    graded spans share one filter_complex graph (e.g. a transition).
 
     With `seek_offset` (the video stream's start relative to the file's, in seconds)
     returns `(seek_seconds, filters)`: the caller puts `-ss seek_seconds` before `-i`.
@@ -244,19 +260,37 @@ def _span_filters(span, first, count, width, height, fps, rate, enhance_picture,
         # Past the end of the source there may be nothing left: hold the last frame.
         filters += f',fps={rate},tpad=stop_mode=clone:stop={count}'
     scale = span['picture_scale']
+    pan_y = float(span.get('picture_pan_y') or 0.0)
+    pan_x = float(span.get('picture_pan_x') or 0.0)
     camera = span.get('camera')
     if camera:
-        # Animated zoom/pan replaces the slot's static scale. `first` is where this
-        # encode starts inside the slot; past the slot's end the last framing holds.
         from cinematic import ffmpeg_filter
         total = span.get('output_frame_count') or span['source_frame_count']
         filters += ',' + ffmpeg_filter(camera, width, height, first, total) + ',setsar=1'
-    elif scale != 100:
-        sw = round(width * scale / 200) * 2; sh = round(height * scale / 200) * 2
-        # Reset the pixel aspect after the zoom's crop, or the file plays stretched.
-        filters += f',scale={sw}:{sh},crop={width}:{height},setsar=1'
+    elif scale != 100 or abs(pan_y) >= 0.05 or abs(pan_x) >= 0.05:
+        sw = max(4, round(width * scale / 200) * 2)
+        sh = max(4, round(height * scale / 200) * 2)
+        dx = int(round((width - sw) / 2.0 + (pan_x / 100.0) * (width * 0.45)))
+        dy = int(round((height - sh) / 2.0 + (pan_y / 100.0) * (height * 0.45)))
+        cx = max(0, -dx)
+        cy = max(0, -dy)
+        cw = max(2, (min(sw, width - dx) - cx) // 2 * 2)
+        ch = max(2, (min(sh, height - dy) - cy) // 2 * 2)
+        px = max(0, dx)
+        py = max(0, dy)
+        if cw == width and ch == height:
+            filters += f',scale={sw}:{sh},crop={width}:{height}:{cx}:{cy},setsar=1'
+        else:
+            filters += f',scale={sw}:{sh},crop={cw}:{ch}:{cx}:{cy},pad={width}:{height}:{px}:{py}:black,setsar=1'
     if enhance_picture:
         filters += ',hqdn3d=1:1:0:0,unsharp=5:5:0.35:5:5:0'
+    # Per-span colour filter (footage-only `[p]` scope): grade the clip/photo after
+    # scale/crop/enhance, before the time-base reset. `apply_to_overlays` full-composition
+    # grading is applied separately at the overlay composition step.
+    if color_filter:
+        cf_expr = ffmpeg_lut_filter_expr(color_filter, tag=cf_tag)
+        if cf_expr:
+            filters += ',' + cf_expr + ',format=yuv420p'
     # Work in an exact frame time base before compositing. A 60 fps input
     # cannot represent successive 1001/30000-second frames in its own ticks.
     from still_layers import frame_tb
@@ -302,33 +336,139 @@ def _ass_ranges(text, fps):
     return out
 
 
+def _suppress_ass_during_spans(text: str, hidden_spans: list[tuple[float, float]]) -> str:
+    """Hide burned-in ASS Dialogue cues while a motion graphic with `hide_captions: true` is on screen."""
+    if not hidden_spans:
+        return text
+    import re
+    def secs(v):
+        h, m, s = v.split(':'); return int(h) * 3600 + int(m) * 60 + float(s)
+    def fmt_ass(t):
+        cs = max(0, int(round(t * 100)))
+        h, rem = divmod(cs, 360000); m, rem = divmod(rem, 6000); s, c = divmod(rem, 100)
+        return f'{h}:{m:02d}:{s:02d}.{c:02d}'
+    out_lines = []
+    for line in text.splitlines():
+        m = re.match(r'^(Dialogue:\s*[^,]*,)([^,]+),([^,]+)(,.*)$', line)
+        if not m:
+            out_lines.append(line)
+            continue
+        a, b = secs(m.group(2)), secs(m.group(3))
+        segs = [(a, b)]
+        for hs, he in hidden_spans:
+            nxt = []
+            for sa, sb in segs:
+                if he <= sa or hs >= sb:
+                    nxt.append((sa, sb))
+                else:
+                    if sa < hs - 0.04:
+                        nxt.append((sa, hs))
+                    if sb > he + 0.04:
+                        nxt.append((he, sb))
+            segs = nxt
+        for sa, sb in segs:
+            if sb - sa >= 0.08:
+                out_lines.append(f'{m.group(1)}{fmt_ass(sa)},{fmt_ass(sb)}{m.group(4)}')
+    return '\n'.join(out_lines) + ('\n' if text.endswith('\n') else '')
+
+
 def _ss(seek):
     return ['-ss', f'{seek:.6f}'] if seek > 0 else []
 
 
+def _is_portrait_9_16(width: int, height: int, project: dict | None = None) -> bool:
+    if project and project.get('format') == 'portrait':
+        return width < height
+    return width < height and abs((width / max(1, height)) - (9.0 / 16.0)) < 0.03
+
+
+def _portrait_stage_size(width: int, height: int, project: dict | None = None) -> tuple[int, int, bool, bool]:
+    """Return (comp_w, comp_h, is_portrait, portrait_blur) preserving full 16:9 inside 9:16."""
+    is_p = _is_portrait_9_16(width, height, project)
+    blur = bool((project or {}).get('portrait_blur', True))
+    if not is_p:
+        return width, height, False, blur
+    comp_w = max(2, (int(width) // 2) * 2)
+    comp_h = max(2, (int(round(comp_w * 9.0 / 16.0)) // 2) * 2)
+    return comp_w, comp_h, True, blur
+
+
+def _portrait_envelope_graph(in_label: str, out_label: str, width: int, height: int, portrait_blur: bool) -> str:
+    """Wrap an uncropped 16:9 composition centred inside a 9:16 portrait canvas."""
+    if portrait_blur:
+        return (
+            f'[{in_label}]split=2[_pfg][_pbg];'
+            f'[_pbg]scale={width}:{height}:force_original_aspect_ratio=increase,'
+            f'crop={width}:{height},boxblur=26:3,eq=brightness=-0.06:saturation=0.92[_pbgb];'
+            f'[_pbgb][_pfg]overlay=0:(H-h)/2:format=auto,setsar=1,format=yuv420p[{out_label}]'
+        )
+    return f'[{in_label}]pad={width}:{height}:0:(oh-ih)/2:black,setsar=1,format=yuv420p[{out_label}]'
+
+
 def _make_blend(ff, out_span, out_source, in_span, in_source, key, n, width, height, fps, rate,
-                enhance_picture, encoders, target, post=None, x264=None, stills=(False, False)):
-    """Encode the n-frame transition from the end of one span into the start of the next."""
+                enhance_picture, encoders, target, post=None, x264=None, stills=(False, False),
+                portrait_wrap=None, cache_dir=None,
+                out_color_filter=None, in_color_filter=None):
+    """Encode the n-frame transition from the end of one span into the start of the next.
+
+    Each side of the blend carries its own per-span colour filter (footage scope only);
+    the two filters are applied independently before the xfade, so a graded outgoing
+    shot and a differently-graded incoming shot blend correctly.
+    """
+    import hashlib
+    import shutil
     import transitions
     tb = f'settb=1/{fps.numerator},fps={rate}'
-    sa, a = _span_filters(out_span, out_span['source_frame_count'], n, width, height, fps, rate, enhance_picture, tail=True,
-                          seek_offset=0 if stills[0] else _seek_offset(out_source), still=stills[0])
+    sa, a = _span_filters(out_span, out_source and out_span['source_frame_count'], n, width, height, fps, rate, enhance_picture, tail=True,
+                          seek_offset=0 if stills[0] else _seek_offset(out_source), still=stills[0],
+                          color_filter=out_color_filter, cf_tag='out')
     sb, b = _span_filters(in_span, 0, n, width, height, fps, rate, enhance_picture,
-                          seek_offset=0 if stills[1] else _seek_offset(in_source), still=stills[1])
+                          seek_offset=0 if stills[1] else _seek_offset(in_source), still=stills[1],
+                          color_filter=in_color_filter, cf_tag='in')
     seconds = f'{float(Fraction(n, 1) / fps):.6f}'
+    optical_post = getattr(transitions, 'OPTICAL_POST_FILTERS', {}).get(key, '')
     names = [transitions.LIBRARY.get(key, transitions.LIBRARY['fade'])[0] or 'fade']
     if names[0] != 'fade':
         names.append('fade')            # an older ffmpeg without this one still blends
+
+    # Single-transition cache: editing one cut never re-renders unchanged cuts
+    cached_blend = None
+    if cache_dir is not None and not post:
+        try:
+            st_a = Path(out_source).stat()
+            st_b = Path(in_source).stat()
+            sig_payload = json.dumps({
+                'v': 2, 'key': key, 'n': n, 'w': width, 'h': height, 'rate': str(rate),
+                'enh': bool(enhance_picture), 'pw': portrait_wrap, 'opt': optical_post,
+                'a': [Path(out_source).name, st_a.st_size, st_a.st_mtime_ns, sa, a],
+                'b': [Path(in_source).name, st_b.st_size, st_b.st_mtime_ns, sb, b],
+            }, sort_keys=True)
+            sig = hashlib.sha256(sig_payload.encode('utf-8')).hexdigest()[:24]
+            Path(cache_dir).mkdir(parents=True, exist_ok=True)
+            cached_blend = Path(cache_dir) / f'tr-{sig}.mp4'
+            if cached_blend.is_file():
+                got, actual = _video_info(cached_blend)
+                if got == n and actual == fps:
+                    shutil.copy2(cached_blend, target)
+                    return
+        except Exception:
+            cached_blend = None
+
     last = None
     if encoders and isinstance(encoders[0], str):
         encoders = [encoders]           # a single encoder's arguments
-    extra, label = [], 'v'
     for name in names:
+        extra, label = [], 'v'
+        opt_clause = optical_post if name == names[0] else ''
         graph = (f'[0:v]{a},{tb}[a];[1:v]{b},{tb}[b];'
-                 f'[a][b]xfade=transition={name}:duration={seconds}:offset=0,format=yuv420p[v]')
+                 f'[a][b]xfade=transition={name}:duration={seconds}:offset=0{opt_clause},format=yuv420p[v]')
         if post:
             extra, more, label = post
             graph = graph.replace('format=yuv420p[v]', 'format=yuv420p[p]') + ';' + ';'.join(more)
+        if portrait_wrap:
+            pw, ph, pblur = portrait_wrap
+            graph += ';' + _portrait_envelope_graph(label, 'pfinal', pw, ph, pblur)
+            label = 'pfinal'
         for encoder in encoders:
             try:
                 _run([ff, '-hide_banner', '-loglevel', 'error', '-y', *_ss(sa), '-i', str(out_source), *_ss(sb), '-i', str(in_source),
@@ -336,6 +476,11 @@ def _make_blend(ff, out_span, out_source, in_span, in_source, key, n, width, hei
                       '-frames:v', str(n), str(target)])
                 got, actual = _video_info(target)
                 if got == n and actual == fps:
+                    if cached_blend is not None:
+                        try:
+                            shutil.copy2(target, cached_blend)
+                        except OSError:
+                            pass
                     return
                 last = ValueError('The transition changed the frame count.')
             except ValueError as e:
@@ -444,8 +589,12 @@ def _render(root, project, sound_plan, destination, width, height, progress=lamb
         spans = picture['spans']
         import time as _t0; render_began = _t0.monotonic()
         incoming = _boundary_transitions(project, spans)
+        comp_w, comp_h, is_portrait_9_16, portrait_blur = _portrait_stage_size(width, height, project)
+        portrait_wrap = (width, height, portrait_blur) if is_portrait_9_16 else None
         # ---- What is drawn over the picture, all timed on the film's own clock -------
         caption_items = []          # (first frame, end frame, filter); end None = check per piece
+        from motion_render import hidden_caption_spans
+        mg_hidden = hidden_caption_spans(project, root)
         if picture['captions'] and picture.get('burn_captions', True) is not False:
             # A Windows installation has system fonts even when optional bundled
             # font assets are absent; do not block an otherwise valid export.
@@ -454,23 +603,24 @@ def _render(root, project, sound_plan, destination, width, height, progress=lamb
             if not font.is_file():
                 raise ValueError('No usable caption font found. Install a system font (e.g. Arial) before exporting captions.')
             from person_overlays import covered_spans, caption_enable, frame_of
-            covered = covered_spans(project, root, annotated)
+            covered = list(covered_spans(project, root, annotated)) + list(mg_hidden)
             for i, caption in enumerate(picture['captions']):
                 text = work / f'caption-{i:03}.txt'; text.write_text(caption['text'], encoding='utf-8')
                 enable = caption_enable(caption['timeline_in_ms']/1000, caption['timeline_out_ms']/1000, covered, fps)
                 # A locator/name caption: clean semibold on a soft dark plate, top centre.
                 caption_items.append((frame_of(caption['timeline_in_ms']/1000, fps) - 1, frame_of(caption['timeline_out_ms']/1000, fps) + 1,
                                       f"drawtext=fontfile={_ffpath(font)}:textfile={_ffpath(text)}:expansion=none:"
-                                      f"fontsize={max(16,height//26)}:fontcolor=white:shadowcolor=black@0.6:shadowx=0:shadowy={max(1,height//540)}:"
-                                      f"box=1:boxcolor=black@0.45:boxborderw={max(6,height//80)}:"
+                                      f"fontsize={max(16,comp_h//26)}:fontcolor=white:shadowcolor=black@0.6:shadowx=0:shadowy={max(1,comp_h//540)}:"
+                                      f"box=1:boxcolor=black@0.45:boxborderw={max(6,comp_h//80)}:"
                                       f"x=(w-text_w)/2:y=h*0.07:enable='{enable}'"))
         subtitle_ranges = []
         if subtitle_ass is not None:
             if not isinstance(subtitle_ass, str) or not subtitle_ass.startswith('[Script Info]'):
                 raise ValueError('Adjusted subtitle data is invalid; no subtitles were omitted.')
-            ass_file=work/'adjusted-subtitles.ass';ass_file.write_text(subtitle_ass,encoding='utf-8')
+            effective_ass = _suppress_ass_during_spans(subtitle_ass, mg_hidden) if mg_hidden else subtitle_ass
+            ass_file=work/'adjusted-subtitles.ass';ass_file.write_text(effective_ass,encoding='utf-8')
             ass_filter = f'ass=filename={_ffpath(ass_file)}:fontsdir={_ffpath(FONT_DIR)}'
-            subtitle_ranges = _ass_ranges(subtitle_ass, fps)
+            subtitle_ranges = _ass_ranges(effective_ass, fps)
         cancel_check()
         # The script opens with `Cut Action: FADE IN FROM BLACK`. A fade is a
         # brightness ramp on existing frames, not a dissolve: the frame count, the
@@ -488,7 +638,7 @@ def _render(root, project, sound_plan, destination, width, height, progress=lamb
         # captions are drawn after the cards so text always stays on top.
         from person_overlays import render_filters
         card_data = {}
-        _, _, card_count = render_filters(project, root, annotated, width, height, rate, work, 1, cache=card_data)
+        _, _, card_count = render_filters(project, root, annotated, comp_w, comp_h, rate, work, 1, cache=card_data)
         cta_cache = {}
         watermark_cache = {}
         sticker_cache = {}
@@ -503,7 +653,7 @@ def _render(root, project, sound_plan, destination, width, height, progress=lamb
             fades = live(fade_items); captions = live(caption_items)
             if any(a < f1 and b > f0 for a, b in subtitle_ranges):
                 captions.append(ass_filter)
-            inputs, steps, cards = render_filters(project, root, annotated, width, height, rate, work, first_input,
+            inputs, steps, cards = render_filters(project, root, annotated, comp_w, comp_h, rate, work, first_input,
                                                   between=(f0, f1), cache=card_data)
             from channel_cta import render_filters as cta_render_filters
             # Person-card inputs are numbered from first_input. CTA image inputs
@@ -511,7 +661,7 @@ def _render(root, project, sound_plan, destination, width, height, progress=lamb
             # scene lengths or any audio.
             next_input = first_input + inputs.count('-i')
             cta_inputs, cta_steps, cta_count = cta_render_filters(
-                project, root, annotated, width, height, rate, work, next_input,
+                project, root, annotated, comp_w, comp_h, rate, work, next_input,
                 between=(f0, f1), cache=cta_cache,
                 input_label='cards' if steps else 'base')
             # v26 stickers: over the picture, cards and CTA; under the watermark and captions.
@@ -519,7 +669,7 @@ def _render(root, project, sound_plan, destination, width, height, progress=lamb
             current = 'cta' if cta_steps else ('cards' if steps else 'base')
             stk_first = next_input + cta_inputs.count('-i')
             stk_inputs, stk_steps, stk_count = sticker_render_filters(
-                project, root, width, height, rate, work, stk_first, between=(f0, f1), cache=sticker_cache,
+                project, root, comp_w, comp_h, rate, work, stk_first, between=(f0, f1), cache=sticker_cache,
                 input_label=current)
             if stk_steps:
                 current = 'stk'
@@ -530,7 +680,7 @@ def _render(root, project, sound_plan, destination, width, height, progress=lamb
             from motion_render import render_filters as mg_render_filters
             mg_first = stk_first + stk_inputs.count('-i')
             mg_inputs, mg_steps, mg_count = mg_render_filters(
-                project, root, width, height, rate, work, mg_first,
+                project, root, comp_w, comp_h, rate, work, mg_first,
                 between=(f0, f1), cache=motion_graphics_cache, input_label=current)
             if mg_steps:
                 current = 'mg'
@@ -539,7 +689,7 @@ def _render(root, project, sound_plan, destination, width, height, progress=lamb
             from watermark import render_filters as wm_render_filters
             wm_first = mg_first + mg_inputs.count('-i')
             wm_inputs, wm_steps = wm_render_filters(
-                project, root, width, height, rate, work, wm_first, count, f0,
+                project, root, comp_w, comp_h, rate, work, wm_first, count, f0,
                 current, cache=watermark_cache)
             if not (fades or captions or cards or cta_count or stk_count or mg_count or wm_steps):
                 return None
@@ -580,7 +730,7 @@ def _render(root, project, sound_plan, destination, width, height, progress=lamb
                 if aid not in clean_still_cache:
                     from clean_photo_framing import framed_still_file
                     prepared = work / ('still-'+aid.replace('/', '_').replace('\\', '_')+'.jpg')
-                    framed_still_file(source, prepared, width, height, asset.get('crop'))
+                    framed_still_file(source, prepared, comp_w, comp_h, asset.get('crop'))
                     clean_still_cache[aid] = prepared
                 return clean_still_cache[aid]
             if span.get('photo_frame_kind'):
@@ -589,7 +739,7 @@ def _render(root, project, sound_plan, destination, width, height, progress=lamb
                 # The source video and its script timestamps remain untouched.
                 native_rate = Fraction(span.get('source_rate_fps') or span.get('source_fps') or fps)
                 at = float(Fraction(int(span.get('source_start_frame') or 0), 1) / native_rate)
-                key = f"{span['asset_id']}-{int(span.get('source_start_frame') or 0)}-{width}x{height}"
+                key = f"{span['asset_id']}-{int(span.get('source_start_frame') or 0)}-{comp_w}x{comp_h}"
                 with clean_still_lock:
                     if key not in clean_still_cache:
                         from conform import capture
@@ -605,7 +755,7 @@ def _render(root, project, sound_plan, destination, width, height, progress=lamb
                         if not ok:
                             raise ValueError(f"{span['labels'][0]}: still-picture frame could not be decoded.")
                         framed_image_file(Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)),
-                                          prepared, width, height)
+                                          prepared, comp_w, comp_h)
                         clean_still_cache[key] = prepared
                 return clean_still_cache[key]
             return source
@@ -666,27 +816,53 @@ def _render(root, project, sound_plan, destination, width, height, progress=lamb
                 blend = work / f'{i:04}-blend.mp4'
                 try:
                     _make_blend(ff, render_span(spans[i - 1]), source_of(spans[i - 1]), render_span(span), source, key, n,
-                                width, height, fps, rate, enhance_picture, [e for e in piece_encoders if e is x264 or not gpu_failed], blend,
-                                post=overlays(2, starts[i], n), x264=x264, stills=(is_still(spans[i - 1]), is_still(span)))
+                                comp_w, comp_h, fps, rate, enhance_picture, [e for e in piece_encoders if e is x264 or not gpu_failed], blend,
+                                post=overlays(2, starts[i], n), x264=x264, stills=(is_still(spans[i - 1]), is_still(span)),
+                                portrait_wrap=portrait_wrap, cache_dir=Path(root) / '.cache' / 'transitions-v2',
+                                out_color_filter=spans[i - 1].get('color_filter'),
+                                in_color_filter=span.get('color_filter'))
                 except ValueError:
                     n = 0
                 else:
                     out.append(blend)
             clip = work / f'{i:04}.mp4'
             still = is_still(span)
-            seek, filters = _span_filters(render_span(span), n, count - n, width, height, fps, rate, enhance_picture,
-                                          seek_offset=0 if still else _seek_offset(source), still=still)
+            seek, filters = _span_filters(render_span(span), n, count - n, comp_w, comp_h, fps, rate, enhance_picture,
+                                          seek_offset=0 if still else _seek_offset(source), still=still,
+                                          color_filter=span.get('color_filter'), cf_tag=f'piece{i}')
             extra_frame = closing_hold if i == len(spans) - 1 else 0
             if extra_frame:
                 filters += f',trim=end_frame={count - n},tpad=stop_mode=clone:stop=1'
             piece_frames = count - n + extra_frame
             post = overlays(1, starts[i] + n, piece_frames)
+            # Composition-wide colour filter (apply_to_overlays): grades the entire
+            # footage+overlays composition after the overlay graph, not just the `[p]`
+            # footage layer. Resolved once per piece from the project's global filter.
+            comp_filter = resolve_composition_filter(project)
             def make_cmd(encoder):
                 opening = [] if still else _ss(seek)
                 cmd = [ff, '-hide_banner', '-loglevel', 'error', '-y', *opening, '-i', str(source), '-an']
                 if post:
                     inputs, graph, label = post
-                    cmd += inputs + ['-filter_complex', ';'.join([f'[0:v]{filters}[p]'] + graph), '-map', f'[{label}]']
+                    full_graph = [f'[0:v]{filters}[p]'] + list(graph)
+                    if comp_filter:
+                        cf_expr = ffmpeg_lut_filter_expr(comp_filter, tag=f'overlay{i}')
+                        full_graph.append(f'[{label}]{cf_expr}[final]')
+                        label = 'final'
+                    if portrait_wrap:
+                        pw, ph, pblur = portrait_wrap
+                        full_graph.append(_portrait_envelope_graph(label, 'pfinal', pw, ph, pblur))
+                        label = 'pfinal'
+                    cmd += inputs + ['-filter_complex', ';'.join(full_graph), '-map', f'[{label}]']
+                elif portrait_wrap:
+                    pw, ph, pblur = portrait_wrap
+                    full_graph = f'[0:v]{filters}[_p0];{_portrait_envelope_graph("_p0", "pfinal", pw, ph, pblur)}'
+                    if comp_filter:
+                        cf_expr = ffmpeg_lut_filter_expr(comp_filter, tag=f'overlay{i}')
+                        full_graph += f';[pfinal]{cf_expr}[final]'
+                        cmd += ['-filter_complex', full_graph, '-map', '[final]']
+                    else:
+                        cmd += ['-filter_complex', full_graph, '-map', '[pfinal]']
                 else:
                     cmd += ['-vf', filters]
                 return cmd + ['-r', rate, '-fps_mode', 'cfr', *encoder, '-frames:v', str(piece_frames), str(clip)]
@@ -752,7 +928,27 @@ def _render(root, project, sound_plan, destination, width, height, progress=lamb
         result = work / 'result.mp4'
         phases.step('mux_audio')
         step('Adding the sound', 'Mixing in narration, sound bites and music.', 95)
-        cmd = [ff, '-hide_banner', '-loglevel', 'error', '-y', '-i', str(joined), '-i', str(audio),
+        mux_audio_src = audio
+        has_mg_sfx = bool((project.get('motion_graphics') or {}).get('enabled'))
+        has_tr_sfx = any((s.get('transition') or 'cut') != 'cut' and s.get('transition_audio', 'clean') not in ('clean', 'muted', '')
+                         for s in (project.get('scenes') or []))
+        import name_label_engine as _nle
+        has_po_sfx = bool(_nle.default_label_settings(project).get('sfx_enabled'))
+        if has_mg_sfx or has_tr_sfx or has_po_sfx:
+            from motion_sfx import mix_project_sfx_with_master_audio
+            tl_segs = build_timeline(project, annotated).get('segments') or []
+            protected_sb = [
+                (float(s['timeline_in_s']), float(s['timeline_out_s']))
+                for s in tl_segs if s.get('kind') != 'narration'
+            ]
+            mixed_sfx = mix_project_sfx_with_master_audio(
+                project, root, audio, float(video_duration),
+                work / 'audio-with-mg-sfx.wav',
+                protected_windows=protected_sb,
+            )
+            if mixed_sfx is not None and mixed_sfx.is_file():
+                mux_audio_src = mixed_sfx
+        cmd = [ff, '-hide_banner', '-loglevel', 'error', '-y', '-i', str(joined), '-i', str(mux_audio_src),
                '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy']
         if difference > 0:
             cmd += ['-af', f'apad=pad_dur={float(difference):.9f}']

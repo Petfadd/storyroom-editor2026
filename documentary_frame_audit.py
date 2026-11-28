@@ -8,6 +8,7 @@ from pathlib import Path
 from documentary_storyboard import verified_source_interval
 from documentary_beats import read_beats
 from strict_cuts import _nearest_frame, source_rate, inspect_video
+from color_filters import resolve_scene_filter
 
 
 
@@ -193,6 +194,11 @@ def playback_schedule(project, root, plan, warnings=None):
     bites = sorted(({'start_ms': b['timeline_in_ms']} for b in (project.get('documentary_beat_review') or {}).get('sound_bites') or []),
                    key=lambda b: b['start_ms'])
     frames = checked['parts']; scenes = project['scenes']; events = []
+    scene_by_beat = {}
+    for sc in scenes:
+        cont = (sc.get('plan_row') or {}).get('continuity') or ''
+        if cont.startswith('Documentary beat '):
+            scene_by_beat[cont.removeprefix('Documentary beat ')] = sc
     def text(value):
         return '' if not value or value.strip().lower() == 'none' else value.strip()
     for i, scene in enumerate(scenes):
@@ -219,7 +225,19 @@ def playback_schedule(project, root, plan, warnings=None):
         # A scene is one physical slot; the audited frame count is authoritative for
         # its source indices, even when the storyboard recorded a different rate.
         part['source_fps'] = part['source_rate_fps']
-        part.update(kind=('sound_bite' if label == 'sound-bite' else 'narration'), scene_id=scene['id'], asset_id=scene['asset_id'], timeline_in_ms=start+offset, timeline_out_ms=end+offset, caption=expected, picture_scale=int(scene.get('picture_scale') or project.get('picture_scale') or 100), camera=_camera(scene))
+        part.update(
+            kind=('sound_bite' if label == 'sound-bite' else 'narration'),
+            scene_id=scene['id'],
+            asset_id=scene['asset_id'],
+            timeline_in_ms=start+offset,
+            timeline_out_ms=end+offset,
+            caption=expected,
+            picture_scale=int(scene.get('picture_scale') or project.get('picture_scale') or 100),
+            picture_pan_y=float(scene.get('picture_pan_y') or 0.0),
+            picture_pan_x=float(scene.get('picture_pan_x') or 0.0),
+            camera=_camera(scene),
+            color_filter=resolve_scene_filter(scene, project),
+        )
         events.append(part)
     # Older storyboards kept bites out of the scene list and appended them here.
     # The current builder gives each bite its own scene, so appending them again
@@ -233,7 +251,9 @@ def playback_schedule(project, root, plan, warnings=None):
         pause = round(bite['pause_s']*1000)
         offset = sum(round((b['source_out_s']-b['source_in_s'])*1000) for b in bites if (b['pause_s'],b['created']) < (bite['pause_s'],bite['created']))
         duration = round((bite['source_out_s']-bite['source_in_s'])*1000)
-        part = dict(frames[len(scenes)+j]); part.update(kind='sound_bite', bite_id=bite['id'], asset_id=bite['asset_id'], timeline_in_ms=pause+offset, timeline_out_ms=pause+offset+duration, caption=text(beat['caption']), speech=list(bite.get('speech') or []))
+        bite_scene = scene_by_beat.get(label)
+        bite_filter = resolve_scene_filter(bite_scene, project) if bite_scene else None
+        part = dict(frames[len(scenes)+j]); part.update(kind='sound_bite', bite_id=bite['id'], asset_id=bite['asset_id'], timeline_in_ms=pause+offset, timeline_out_ms=pause+offset+duration, caption=text(beat['caption']), speech=list(bite.get('speech') or []), color_filter=bite_filter)
         events.append(part)
     events.sort(key=lambda e: (e['timeline_in_ms'], e['timeline_out_ms']))
     for i, event in enumerate(events):

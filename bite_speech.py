@@ -142,3 +142,137 @@ def transcribe(path, start_s, end_s):
                    'end_clamped_to_decoded_audio': bool(items and items[-1]['end_s'] >= decoded_s - 0.001),
                    'language': info.language, 'language_probability': round(float(info.language_probability), 4),
                    'device': 'cpu', 'network': 'none', 'verified': 'machine transcription; listen before relying on it'}
+
+
+_CACHED_WHISPER_MODEL = None
+
+
+def _get_cached_whisper_model():
+    global _CACHED_WHISPER_MODEL
+    if _CACHED_WHISPER_MODEL is None:
+        WhisperModel = _import_whisper()
+        _CACHED_WHISPER_MODEL = WhisperModel(
+            str(model_dir()),
+            device='cpu',
+            compute_type='int8',
+            cpu_threads=max(1, min(4, os.cpu_count() or 1)),
+            local_files_only=True,
+        )
+    return _CACHED_WHISPER_MODEL
+
+
+def _fallback_segments_from_text(text: str, duration_s: float) -> list[dict]:
+    """Proportion verified script/bite quote into clauses ONLY when audio has no intelligible speech."""
+    import re
+    clean = re.sub(r'\s+', ' ', str(text or '')).strip()
+    if not clean or duration_s <= 0.4:
+        return []
+    clauses = [c.strip() for c in re.split(r'(?<=[.!?;,])\s+', clean) if c.strip()]
+    if not clauses:
+        clauses = [clean]
+    total_words = max(1, sum(max(1, len(c.split())) for c in clauses))
+    out = []
+    cur = 0.15
+    usable = max(0.3, duration_s - 0.30)
+    for cl in clauses:
+        wc = max(1, len(cl.split()))
+        seg_d = usable * (wc / float(total_words))
+        t0 = round(cur, 3)
+        t1 = round(min(duration_s, cur + seg_d), 3)
+        words = []
+        toks = cl.split()
+        for wi, tok in enumerate(toks):
+            ws = round(t0 + (t1 - t0) * (wi / max(1, len(toks))), 3)
+            we = round(t0 + (t1 - t0) * ((wi + 1) / max(1, len(toks))), 3)
+            words.append({'word': tok, 'start_s': ws, 'end_s': we})
+        if t1 > t0:
+            out.append({'start_s': t0, 'end_s': t1, 'text': cl, 'words': words})
+        cur = t1
+    return out
+
+
+def transcribe_cached(path, start_s: float, end_s: float, cache_dir: Path | None = None,
+                      fallback_text: str = '') -> dict:
+    """Word-timestamped cached soundbite transcription (never touches narrator SRT)."""
+    import hashlib
+    import json
+    src = Path(path).resolve()
+    start_s, end_s = max(0.0, float(start_s)), float(end_s)
+    dur_s = max(0.0, end_s - start_s)
+    st = src.stat() if src.is_file() else None
+    key_raw = json.dumps({
+        'v': 2,
+        'path': src.name,
+        'size': st.st_size if st else 0,
+        'mtime': st.st_mtime_ns if st else 0,
+        'in': round(start_s, 3),
+        'out': round(end_s, 3),
+        'fb': hashlib.sha1(str(fallback_text or '').encode('utf-8')).hexdigest()[:12] if fallback_text else '',
+    }, sort_keys=True)
+    sig = hashlib.sha256(key_raw.encode('utf-8')).hexdigest()[:24]
+    cache_file = (Path(cache_dir) / f'{sig}.json') if cache_dir is not None else None
+    if cache_file is not None and cache_file.is_file():
+        try:
+            cached = json.loads(cache_file.read_text(encoding='utf-8'))
+            if isinstance(cached, dict) and isinstance(cached.get('segments'), list):
+                cached['cached'] = True
+                return cached
+        except (OSError, ValueError):
+            pass
+
+    segments_out: list[dict] = []
+    source_kind = 'faster-whisper'
+    ok, _ = available()
+    if ok and src.is_file() and dur_s > 0.25:
+        try:
+            pcm, decoded_s = _decode(src, start_s, end_s)
+            model = _get_cached_whisper_model()
+            segs, _info = model.transcribe(
+                pcm,
+                language='en',
+                beam_size=3,
+                vad_filter=True,
+                word_timestamps=True,
+                condition_on_previous_text=False,
+            )
+            for seg in segs:
+                txt = (seg.text or '').strip()
+                if not txt:
+                    continue
+                s0 = round(max(0.0, float(seg.start)), 3)
+                s1 = round(min(decoded_s, float(seg.end)), 3)
+                if s1 <= s0:
+                    continue
+                w_list = []
+                for w in (getattr(seg, 'words', None) or []):
+                    wt = (w.word or '').strip()
+                    if not wt:
+                        continue
+                    ws = round(max(s0, min(decoded_s, float(w.start))), 3)
+                    we = round(max(ws + 0.02, min(decoded_s, float(w.end))), 3)
+                    w_list.append({'word': wt, 'start_s': ws, 'end_s': we})
+                segments_out.append({'start_s': s0, 'end_s': s1, 'text': txt, 'words': w_list})
+        except Exception:
+            segments_out = []
+
+    if not segments_out and fallback_text:
+        segments_out = _fallback_segments_from_text(fallback_text, dur_s)
+        source_kind = 'verified_script_dialogue'
+
+    full_text = ' '.join(s['text'] for s in segments_out).strip()
+    payload = {
+        'signature': sig,
+        'source': source_kind,
+        'duration_s': round(dur_s, 3),
+        'text': full_text,
+        'segments': segments_out,
+        'cached': False,
+    }
+    if cache_file is not None:
+        try:
+            cache_file.parent.mkdir(parents=True, exist_ok=True)
+            cache_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
+        except OSError:
+            pass
+    return payload
+

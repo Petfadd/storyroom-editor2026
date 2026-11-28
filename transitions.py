@@ -43,7 +43,54 @@ LIBRARY = {
     'squeezeh': ('squeezeh', 'Squeeze', 'Squeezes away to reveal the next scene.'),
     'horzopen': ('horzopen', 'Split Open', 'Opens from the middle like a door.'),
     'diagtl': ('diagtl', 'Diagonal', 'A diagonal edge reveals the next scene.'),
+    # Expanded Cinematic & Documentary Optical Motion Transitions
+    'push_blur_left': ('smoothleft', 'Directional Push Blur (L)', 'Fast directional push left with optical motion soften.'),
+    'push_blur_right': ('smoothright', 'Directional Push Blur (R)', 'Fast directional push right with optical motion soften.'),
+    'zoom_push_in': ('zoomin', 'Zoom Push In', 'Optical camera push-in into the incoming shot.'),
+    'zoom_pull_out': ('distance', 'Zoom Pull Out', 'Depth pull-back revealing the incoming shot.'),
+    'film_flash': ('fade', 'Subtle Film Flash', 'Warm restrained archival exposure swell across the cut.'),
+    'shutter_roll': ('smoothdown', 'Film Shutter Roll', 'Crisp 6-frame archival shutter roll for cold-open hooks.'),
+    'focus_pull': ('hblur', 'Optical Focus Pull', 'Lens defocus-to-refocus pull between shots.'),
+    'dip_charcoal': ('fadeblack', 'Dip to Charcoal', 'Modern smoked-charcoal dip for chapter & hook releases.'),
+    'split_dossier': ('horzopen', 'Archival Split Wipe', 'Crisp investigative centre split into evidence.'),
 }
+
+OPTICAL_POST_FILTERS = {
+    'push_blur_left': ',gblur=sigma=6:steps=1',
+    'push_blur_right': ',gblur=sigma=6:steps=1',
+    'zoom_push_in': ',gblur=sigma=3:steps=1',
+    'zoom_pull_out': ',gblur=sigma=2.5:steps=1',
+    'film_flash': ',eq=brightness=0.13:saturation=0.93:gamma=1.10',
+    'shutter_roll': ',eq=contrast=1.08:brightness=0.04',
+    'focus_pull': ',gblur=sigma=5.5:steps=1',
+    'dip_charcoal': ',eq=brightness=0.045:contrast=0.96',
+}
+
+AUDIO_PROFILES = {
+    'clean': ('Clean Speech Cut', 'Untouched dialogue & room tone with zero sound effect.'),
+    'ambient_bridge': ('Atmospheric Room Bridge', 'Subtle low-level air bridge smoothing scene shifts.'),
+    'soft_whoosh': ('Subtle Optical Whoosh', 'Restrained air movement paired with directional/optical cuts.'),
+    'hook_pulse': ('Opening Hook Pulse', 'Tight broadcast hook accent between cold-open soundbites.'),
+    'chapter_sub': ('Chapter Release Drop', 'Warm restrained low-end settle into main story or new act.'),
+    'shutter_click': ('Archival Shutter', 'Subtle mechanical shutter tick on archival/dossier cuts.'),
+    'muted': ('Muted (Picture Only)', 'Explicitly silence transition audio accent on this cut.'),
+}
+
+
+def default_audio_for(key: str, moment: str | None = None) -> str:
+    if not key or key == 'cut':
+        return 'clean'
+    if moment == 'hook_exchange':
+        return 'hook_pulse'
+    if moment in ('hook_release', 'chapter', 'big_jump'):
+        return 'chapter_sub'
+    if key == 'shutter_roll':
+        return 'shutter_click'
+    if key in ('push_blur_left', 'push_blur_right', 'zoom_push_in', 'zoom_pull_out', 'whip'):
+        return 'soft_whoosh'
+    if key in ('dip_charcoal', 'fadeblack', 'fadeslow', 'dissolve', 'focus_pull'):
+        return 'ambient_bridge'
+    return 'clean'
 
 
 # What the export page offers in its "Intensity" control. A stronger setting is
@@ -78,7 +125,9 @@ def is_transition(key):
 def catalogue():
     """Everything the library dialog needs, in one payload."""
     return {'transitions': [{'key': k, 'label': v[1], 'detail': v[2], 'ffmpeg': v[0],
-                             'overlaps': bool(v[0])} for k, v in LIBRARY.items()],
+                             'overlaps': bool(v[0]), 'optical_post': OPTICAL_POST_FILTERS.get(k, '')}
+                            for k, v in LIBRARY.items()],
+            'audio_profiles': [{'key': k, 'label': v[0], 'detail': v[1]} for k, v in AUDIO_PROFILES.items()],
             'intensity': [{'key': k, 'label': v[0]} for k, v in INTENSITY.items()],
             'durations': [{'key': k, 'label': v[0], 'frames': v[1]} for k, v in DURATION.items()],
             'defaults': {'intensity': DEFAULT_INTENSITY, 'duration': DEFAULT_DURATION}}
@@ -385,9 +434,11 @@ SPEAKER_SAFE = ['fade', 'dissolve', 'fadefast', 'hblur', 'fadeblack', 'fadegrays
 
 # Only these effects are shown for Beat-documentary editing. The full legacy
 # catalogue remains available to preserve existing projects and non-documentary edits.
-TRUE_CRIME_KEYS = ('cut', 'fadefast', 'fade', 'dissolve', 'fadeslow', 'fadeblack', 'fadegrays', 'fadewhite',
-                   'hblur', 'smoothleft', 'smoothup', 'zoomin', 'distance', 'whip', 'slideleft', 'slideright',
-                   'wipeleft', 'circleopen')  # Curated. Legacy filters still render.
+TRUE_CRIME_KEYS = ('cut', 'fadefast', 'fade', 'dissolve', 'fadeslow', 'fadeblack', 'dip_charcoal',
+                   'fadegrays', 'film_flash', 'fadewhite', 'focus_pull', 'hblur', 'shutter_roll',
+                   'push_blur_left', 'push_blur_right', 'zoom_push_in', 'zoom_pull_out',
+                   'smoothleft', 'smoothup', 'zoomin', 'distance', 'whip', 'slideleft', 'slideright',
+                   'wipeleft', 'split_dossier', 'circleopen')  # Curated. Legacy filters still render.
 
 
 def documentary_catalogue():
@@ -501,40 +552,120 @@ _WORDS = {
 }
 
 # Frames at 30 fps for each transition at "Standard" length. Quick/slow scale these.
-_MOMENT_FRAMES = {'fadefast': 8, 'hblur': 10, 'whip': 6, 'fadewhite': 9, 'zoomin': 10, 'fade': 14, 'dissolve': 18,
-                  'fadeslow': 30, 'fadeblack': 22, 'fadegrays': 20, 'smoothleft': 14, 'smoothup': 14, 'distance': 14,
+_MOMENT_FRAMES = {'fadefast': 8, 'hblur': 10, 'focus_pull': 10, 'whip': 6, 'shutter_roll': 6, 'film_flash': 7,
+                  'fadewhite': 9, 'zoomin': 10, 'zoom_push_in': 11, 'zoom_pull_out': 13,
+                  'push_blur_left': 10, 'push_blur_right': 10, 'split_dossier': 12, 'dip_charcoal': 20,
+                  'fade': 14, 'dissolve': 18, 'fadeslow': 30, 'fadeblack': 22, 'fadegrays': 20,
+                  'smoothleft': 14, 'smoothup': 14, 'distance': 14,
                   'slideleft': 12, 'slideright': 12, 'slideup': 12, 'wipeleft': 12, 'circleopen': 16, 'horzopen': 14}
 _LENGTH_SCALE = {'quick': .7, 'standard': 1.0, 'slow': 1.6, None: 1.0}
 
 # Per moment: (cinematic candidates, dynamic candidates, reason). Order = preference.
 _MOMENTS = {
-    'opening': (['dissolve', 'fade'], ['distance', 'dissolve', 'fade'], 'Opening of the story: a soft blend eases the viewer in.'),
-    'closing': (['fadeslow', 'fadeblack'], ['fadeslow', 'fadeblack'], 'Final picture change: a slow blend lets the ending land.'),
-    'chapter': (['fadeblack', 'fadeslow'], ['fadeblack', 'zoomin'], 'New chapter: a dip through black marks the break.'),
-    'big_jump': (['fadeblack', 'fadeslow', 'fadegrays'], ['fadeblack', 'fadegrays', 'fadeslow'], 'Large time jump: a deliberate fade tells the viewer time has passed.'),
-    'shock': (['fadewhite', 'fadeblack', 'hblur'], ['fadewhite', 'whip', 'zoomin'], 'Sudden violent moment: a short flash or snap carries the impact.'),
+    'hook_exchange': (
+        ['shutter_roll', 'film_flash', 'focus_pull', 'fadefast'],
+        ['shutter_roll', 'film_flash', 'focus_pull', 'fadefast'],
+        'Opening hook soundbite exchange: crisp rapid hook cut builds tension while keeping the speaker clear.',
+    ),
+    'hook_release': (
+        ['dip_charcoal', 'fadeblack', 'focus_pull'],
+        ['dip_charcoal', 'zoom_pull_out', 'fadeblack'],
+        'End of opening soundbite hook into the main story: deliberate release signals the story beginning.',
+    ),
+    'opening': (['dissolve', 'fade', 'focus_pull'], ['zoom_pull_out', 'dissolve', 'fade'], 'Opening of the story: a soft blend eases the viewer in.'),
+    'closing': (['fadeslow', 'dip_charcoal', 'fadeblack'], ['fadeslow', 'dip_charcoal', 'fadeblack'], 'Final picture change: a slow blend lets the ending land.'),
+    'chapter': (['dip_charcoal', 'fadeblack', 'fadeslow'], ['dip_charcoal', 'fadeblack', 'zoom_push_in'], 'New chapter: a smoked dip marks the act break.'),
+    'big_jump': (['dip_charcoal', 'fadeblack', 'fadeslow', 'fadegrays'], ['dip_charcoal', 'fadegrays', 'fadeslow'], 'Large time jump: a deliberate fade tells the viewer time has passed.'),
+    'shock': (['film_flash', 'dip_charcoal', 'focus_pull'], ['film_flash', 'shutter_roll', 'zoom_push_in'], 'Sudden dramatic turn: a restrained archival flash or snap carries the impact.'),
     'grief': (['fadeslow', 'dissolve', 'fadegrays'], ['fadeslow', 'fadegrays', 'dissolve'], 'Grief or remembrance: a slow, gentle blend.'),
     'into_bite': (['fadefast', 'cut', 'hblur'], ['hblur', 'fadefast', 'cut'], 'A person starts speaking: a short, clean change keeps their first words clear.'),
-    'out_of_bite': (['dissolve', 'fadefast', 'hblur'], ['smoothleft', 'dissolve', 'distance'], 'Back from the interview to the story: the narration picture flows back in.'),
-    'bite_to_bite': (['cut', 'fadefast'], ['cut', 'fadefast'], 'One speaker to another: keep the exchange crisp.'),
-    'reveal': (['hblur', 'zoomin', 'fadefast'], ['zoomin', 'whip', 'hblur', 'distance'], 'Story turn or reveal: a punch-in or focus snap adds emphasis.'),
-    'tension': (['fadeblack', 'hblur', 'fadegrays'], ['hblur', 'fadeblack', 'fadegrays'], 'Tension or danger: a dark, quick dip keeps the unease.'),
-    'small_jump': (['fade', 'dissolve', 'smoothleft'], ['smoothleft', 'smoothup', 'fade', 'slideleft'], 'Change of time or setting: a smooth blend moves the story on.'),
-    'place': (['smoothleft', 'smoothup', 'fade'], ['smoothleft', 'slideleft', 'smoothup', 'distance', 'slideright'], 'New location: a directional move carries the viewer there.'),
-    'photo_in': (['distance', 'fade', 'smoothup'], ['distance', 'circleopen', 'zoomin', 'smoothup'], 'A photograph arrives: it eases in with depth.'),
-    'photo_out': (['fade', 'smoothleft', 'dissolve'], ['smoothleft', 'fade', 'slideleft'], 'Leaving a photograph: a soft move back into footage.'),
-    'memory': (['dissolve', 'fade', 'fadegrays'], ['dissolve', 'distance', 'fade'], 'Memory or family moment: a warm dissolve.'),
-    'investigation': (['cut', 'fadefast', 'hblur'], ['fadefast', 'wipeleft', 'hblur', 'cut'], 'Investigation and facts: crisp changes keep it factual.'),
+    'out_of_bite': (['dissolve', 'fadefast', 'hblur'], ['hblur', 'dissolve', 'fadefast'], 'Back from the interview to the story: the narration picture flows back in.'),
+    'bite_to_bite': (['cut', 'fadefast', 'hblur'], ['fadefast', 'hblur', 'cut'], 'One speaker to another: keep the exchange crisp.'),
+    'reveal': (['focus_pull', 'zoom_push_in', 'fadefast'], ['zoomin', 'whip', 'hblur', 'distance', 'zoom_push_in'], 'Story turn or reveal: an optical focus snap or push-in adds emphasis.'),
+    'tension': (['dip_charcoal', 'focus_pull', 'fadegrays'], ['hblur', 'fadeblack', 'fadegrays'], 'Tension or danger: a dark smoked dip keeps the unease.'),
+    'small_jump': (['fade', 'dissolve', 'push_blur_left'], ['smoothleft', 'smoothup', 'fade', 'slideleft', 'push_blur_left'], 'Change of time or setting: a smooth directional blend moves the story on.'),
+    'place': (['push_blur_left', 'smoothup', 'fade'], ['push_blur_left', 'push_blur_right', 'smoothup', 'zoom_pull_out'], 'New location: a directional move carries the viewer there.'),
+    'photo_in': (['zoom_pull_out', 'distance', 'fade', 'smoothup'], ['zoom_pull_out', 'split_dossier', 'zoom_push_in', 'smoothup'], 'A photograph arrives: it eases in with depth.'),
+    'photo_out': (['fade', 'smoothleft', 'dissolve'], ['push_blur_left', 'fade', 'smoothleft'], 'Leaving a photograph: a soft move back into footage.'),
+    'memory': (['dissolve', 'fade', 'fadegrays'], ['dissolve', 'zoom_pull_out', 'fade'], 'Memory or family moment: a warm dissolve.'),
+    'investigation': (['cut', 'fadefast', 'focus_pull'], ['fadefast', 'split_dossier', 'focus_pull', 'cut'], 'Investigation and facts: crisp changes keep it factual.'),
 }
 _RHYTHM = {
-    'cinematic': ['cut', 'fadefast', 'smoothleft', 'cut', 'fade', 'hblur', 'cut', 'smoothup', 'dissolve', 'cut', 'distance'],
-    'dynamic': ['fadefast', 'smoothleft', 'zoomin', 'hblur', 'cut', 'smoothup', 'distance', 'slideleft', 'fade',
-                'wipeleft', 'slideright', 'cut'],
+    'cinematic': ['cut', 'fadefast', 'push_blur_left', 'cut', 'fade', 'focus_pull', 'cut', 'smoothup', 'dissolve', 'cut', 'zoom_pull_out'],
+    'dynamic': ['fadefast', 'push_blur_left', 'zoom_push_in', 'focus_pull', 'cut', 'smoothup', 'zoom_pull_out', 'push_blur_right', 'fade',
+                'split_dossier', 'shutter_roll', 'cut'],
 }
 # Strong moments may sit closer together than the normal breathing space allows.
-_STRONG = {'chapter', 'big_jump', 'shock', 'grief', 'opening', 'closing', 'into_bite', 'out_of_bite'}
-# Never slide, wipe or zoom across a person who is speaking.
-_SPEAKER_SAFE = {'cut', 'fadefast', 'fade', 'dissolve', 'hblur', 'fadeblack', 'fadegrays', 'fadeslow'}
+_STRONG = {'hook_exchange', 'hook_release', 'chapter', 'big_jump', 'shock', 'grief', 'opening', 'closing', 'into_bite', 'out_of_bite'}
+# Never slide, wipe or zoom across a person who is speaking (rapid hook shutter/flash/focus_pull are speaker-safe!).
+_SPEAKER_SAFE = {'cut', 'fadefast', 'fade', 'dissolve', 'hblur', 'focus_pull', 'film_flash', 'shutter_roll', 'dip_charcoal', 'fadeblack', 'fadegrays', 'fadeslow'}
+
+
+def detect_opening_hook_cuts(scenes: list[dict]) -> dict[int, str]:
+    """Detect a 2-to-3 soundbite Cold Open / Opening Hook sequence before main narration begins.
+
+    Returns `{cut_scene_index: 'hook_exchange' | 'hook_release'}`.
+    """
+    if not scenes or len(scenes) < 2:
+        return {}
+    cuts = documentary_cuts(scenes)
+    if not cuts:
+        return {}
+
+    # Group contiguous shot runs across `cuts`
+    shot_bounds = []
+    starts = [0] + [c + 1 for c in cuts]
+    ends = [c + 1 for c in cuts] + [len(scenes)]
+    for shot_idx, (s_i, e_i) in enumerate(zip(starts, ends)):
+        first_sc = scenes[s_i]
+        last_sc = scenes[e_i - 1]
+        in_s = float(first_sc.get('frame_in', 0)) / 30.0
+        out_s = float(last_sc.get('frame_out', 0)) / 30.0
+        # Shot is a soundbite if any constituent scene is a sound_bite
+        is_sb = any(scene_kind(scenes[k]) == 'sound_bite' for k in range(s_i, e_i))
+        shot_bounds.append({
+            'shot_idx': shot_idx,
+            'cut_after': cuts[shot_idx] if shot_idx < len(cuts) else None,
+            'in_s': in_s,
+            'out_s': out_s,
+            'dur_s': max(0.0, out_s - in_s),
+            'is_sb': is_sb,
+        })
+
+    # Inspect opening window (first <= 65s before sustained narrator storytelling > 11s)
+    hook_sb_shots = []
+    for sh in shot_bounds[:6]:
+        if sh['in_s'] > 65.0:
+            break
+        if sh['is_sb']:
+            hook_sb_shots.append(sh)
+            if len(hook_sb_shots) >= 3:
+                # Check if next shot is narration -> end hook after 3 bites (or 4 max)
+                next_idx = sh['shot_idx'] + 1
+                if next_idx < len(shot_bounds) and not shot_bounds[next_idx]['is_sb']:
+                    break
+        else:
+            # Allow a brief <= 4.5s cold-open title/establishing flash before or between hook bites;
+            # sustained narration (> 8.5s) means main storytelling has begun.
+            if sh['dur_s'] > 8.5 and hook_sb_shots:
+                break
+            if sh['dur_s'] > 10.0 and not hook_sb_shots:
+                return {}
+
+    if len(hook_sb_shots) < 2:
+        return {}
+
+    hook_map: dict[int, str] = {}
+    last_hook_shot_idx = hook_sb_shots[-1]['shot_idx']
+    for sh in shot_bounds[:last_hook_shot_idx + 1]:
+        c_idx = sh['cut_after']
+        if c_idx is None:
+            continue
+        if sh['shot_idx'] == last_hook_shot_idx:
+            hook_map[c_idx] = 'hook_release'
+        elif sh['is_sb']:
+            hook_map[c_idx] = 'hook_exchange'
+    return hook_map
 
 
 def _is_photo(scene, assets):
@@ -597,31 +728,30 @@ def _story_director(scenes, style='cinematic', duration=None, assets=None):
     import hashlib
     turn = hashlib.sha256('|'.join(str(s.get('id', '')) for s in scenes[:8]).encode()).digest()[0] % len(rhythm)
     scale = _LENGTH_SCALE.get(duration, 1.0)
+    hook_map = detect_opening_hook_cuts(scenes)
     for c in cuts:
         a, b = scenes[c], scenes[c + 1]
         before, after = lengths[c]
         at_s = b.get('frame_in', 0) / 30
         moments = _moments(a, b, c, cuts[0], cuts[-1], assets)
+        if c in hook_map:
+            moments = [hook_map[c]] + [m for m in moments if m not in ('hook_exchange', 'hook_release')]
         speaker = scene_kind(a) == 'sound_bite' or scene_kind(b) == 'sound_bite'
         candidates, reason, moment = None, None, None
         for m in moments:
             cin, dyn, why = _MOMENTS[m]
             pool = list(dyn if dynamic else cin)
-            # The same kind of moment, met again, gets the next choice in its list.
             k = seen[m] % len(pool); seen[m] += 1
             candidates, reason, moment = pool[k:] + pool[:k], why, m
             break
         if candidates is None:
-            # No story signal: keep a professional rhythm of cuts and soft moves.
             candidates = [rhythm[(turn + k) % len(rhythm)] for k in range(len(rhythm))]
             turn += 1
             reason, moment = 'Picture change with no story signal: varied rhythm keeps the edit alive without drawing attention.', 'rhythm'
         if speaker:
             candidates = [k for k in candidates if k in _SPEAKER_SAFE] or ['fadefast', 'cut']
-        # Do not repeat what was just used; a hard cut may always repeat.
         fresh = [k for k in candidates if k == 'cut' or k not in recent[-2:]]
         key = (fresh or candidates)[0]
-        # Breathing space between visible effects, unless the moment demands one.
         if key != 'cut' and at_s - last_effect_at < spacing and moment not in _STRONG:
             key, reason = 'cut', 'Close to the previous transition: a hard cut keeps the pace clean.'
         base = _MOMENT_FRAMES.get(key, 15)
@@ -634,8 +764,46 @@ def _story_director(scenes, style='cinematic', duration=None, assets=None):
             recent.append(key)
             last_effect_at = at_s
         label = LIBRARY.get(key, ('', key.title(), ''))[1]
-        out[c] = {'key': key, 'frames': frames, 'reason': reason, 'moment': moment, 'label': label}
+        audio_prof = default_audio_for(key, moment)
+        out[c] = {
+            'key': key,
+            'frames': frames,
+            'reason': reason,
+            'moment': moment,
+            'label': label,
+            'audio': audio_prof,
+            'is_opening_hook': c in hook_map,
+            'hook_role': hook_map.get(c, ''),
+            'candidates': candidates[:6],
+        }
     return out
+
+
+def regenerate_single_cut(scenes, cut_index: int, style='cinematic', duration=None, current_key: str = '', assets=None) -> dict:
+    """Re-evaluate ONLY `cut_index` and pick the next best story-led transition without touching other cuts."""
+    details = documentary_auto_details(scenes, style if style in ('cinematic', 'dynamic') else 'cinematic', duration=duration, assets=assets)
+    info = details.get(cut_index)
+    if not info:
+        return {'key': 'cut', 'frames': 0, 'audio': 'clean', 'reason': 'Not a picture cut.'}
+    cuts = documentary_cuts(scenes)
+    lengths = shot_frames(scenes, cuts)
+    before, after = lengths.get(cut_index, (30, 30))
+    cands = [k for k in (info.get('candidates') or [info['key'], 'fadefast', 'dissolve', 'focus_pull', 'cut']) if k in LIBRARY]
+    if current_key in cands and len(cands) > 1:
+        nxt = cands[(cands.index(current_key) + 1) % len(cands)]
+    else:
+        nxt = next((k for k in cands if k != current_key), cands[0])
+    scale = _LENGTH_SCALE.get(duration, 1.0)
+    base = _MOMENT_FRAMES.get(nxt, 14)
+    frames = max(4, int(round(base * scale))) if nxt != 'cut' else 0
+    key, frames = fit_frames(nxt, frames, before, after)
+    return {
+        'key': key,
+        'frames': frames,
+        'audio': default_audio_for(key, info.get('moment')),
+        'moment': info.get('moment'),
+        'reason': info.get('reason'),
+    }
 
 
 def documentary_auto_details(scenes, style='truecrime', duration=None, seed=0, assets=None):

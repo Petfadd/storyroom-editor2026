@@ -67,19 +67,21 @@ def plan(project, root, sound_plan, decisions=None):
         spans = []
         for event in events:
             scale = event.get('picture_scale', 100)
-            if not 100 <= scale <= 200:
-                raise ValueError(f"{event['label']}: picture scale must be between 100 and 200 percent.")
-            # Subtitle boundaries are not picture cuts. Coalesce continuous source
-            # frames only when the displayed scale and audio role are unchanged.
+            pan_y = float(event.get('picture_pan_y') or 0.0)
+            pan_x = float(event.get('picture_pan_x') or 0.0)
+            if not 50 <= scale <= 250:
+                raise ValueError(f"{event['label']}: picture scale must be between 50 and 250 percent.")
             previous = spans[-1] if spans else None
-            # A slot with a camera move is its own shot: its motion runs over that slot.
             merge = (previous and event['kind'] == previous['kind'] == 'narration'
                      and not event.get('camera') and not previous.get('camera')
                      and event['asset_id'] == previous['asset_id']
                      and scale == previous['picture_scale']
+                     and abs(pan_y - previous.get('picture_pan_y', 0.0)) < 0.01
+                     and abs(pan_x - previous.get('picture_pan_x', 0.0)) < 0.01
                      and event['source_start_frame'] == previous['source_end_frame']
                      and event.get('source_rate_fps') == previous.get('source_rate_fps')
-                     and event['timeline_in_ms'] == previous['timeline_out_ms'])
+                     and event['timeline_in_ms'] == previous['timeline_out_ms']
+                     and event.get('color_filter') == previous.get('color_filter'))
             if merge:
                 previous['source_end_frame'] = event['source_end_frame']
                 previous['timeline_out_ms'] = event['timeline_out_ms']
@@ -95,7 +97,9 @@ def plan(project, root, sound_plan, decisions=None):
                               'source_fps': event.get('source_fps'),
                               'source_rate_fps': event.get('source_rate_fps'),
                               'frame_conversion': event.get('frame_conversion', 'none'),
-                              'picture_scale': scale, 'camera': event.get('camera')})
+                              'picture_scale': scale, 'picture_pan_y': pan_y, 'picture_pan_x': pan_x,
+                              'camera': event.get('camera'),
+                              'color_filter': event.get('color_filter')})
             result['burn_captions'] = burn_captions
             if not burn_captions:
                 continue

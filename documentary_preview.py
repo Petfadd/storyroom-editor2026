@@ -2,6 +2,7 @@
 import copy, json, subprocess, tempfile, threading, uuid
 from pathlib import Path
 import av, imageio_ffmpeg
+from color_filters import ffmpeg_lut_filter_expr
 from documentary import annotate_plan, build_timeline
 from documentary_audio import build_audio, AUDIO_PROCESSING_VERSION
 
@@ -127,26 +128,42 @@ def build(root,project,plan,dest,allow_tail=False,progress=lambda *x:None,width=
         work=Path(tmp);audio=work/'audio.wav'
         from documentary_music import music_path,settings as music_settings
         music=music_settings(project);audio_result=build_audio(root,project,plan,audio,music=bool(music['enabled'] and music['present'] and music_path(root).is_file()))
+        is_portrait_9_16 = (project.get('format') == 'portrait') or (width < height and abs((width / max(1, height)) - (9.0 / 16.0)) < 0.03)
+        portrait_blur = bool(project.get('portrait_blur', True))
+        comp_w = max(2, (int(width) // 2) * 2) if is_portrait_9_16 else width
+        comp_h = max(2, (int(round(comp_w * 9.0 / 16.0)) // 2) * 2) if is_portrait_9_16 else height
         def encode_part(i,part):
             a=assets[part['asset_id']];src=(root/a.get('path','')).resolve()
             if not src.is_relative_to(root/'sources') or not src.is_file():raise ValueError('A required video source is missing.')
             clip=work/f'{i:04d}.mp4';scale=part.get('scale',100)
             if not 100<=scale<=200:raise ValueError('The picture scale must be between 100 and 200 percent.')
-            # Same framing rule as the final renderer: a narrow frame is filled and
-            # cropped from the centre, a wide frame keeps all of the picture.
-            narrow=width/height < 16/9
-            fit=(f'increase,crop={width}:{height}' if narrow
-                 else f'decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black')
-            filt=f'fps=30,scale={width}:{height}:force_original_aspect_ratio={fit},setsar=1'
-            # The zoom's scale would otherwise leave a non-square pixel ratio behind;
-            # reset it so the preview matches the export exactly.
+            narrow=comp_w/comp_h < 16/9 - 0.02
+            fit=(f'increase,crop={comp_w}:{comp_h}' if narrow
+                 else f'decrease,pad={comp_w}:{comp_h}:(ow-iw)/2:(oh-ih)/2:black')
+            filt=f'fps=30,scale={comp_w}:{comp_h}:force_original_aspect_ratio={fit},setsar=1'
             if part.get('camera'):
-                # The same camera arithmetic as the final render, at preview size.
                 from cinematic import ffmpeg_filter
-                filt+=','+ffmpeg_filter(part['camera'],width,height,part['camera_first'],part['camera_total'])+',setsar=1'
-            elif scale!=100:filt+=f',scale={round(width*scale/100/2)*2}:{round(height*scale/100/2)*2},crop={width}:{height},setsar=1'
-            filt+=',format=yuv420p'
-            _run([ff,'-hide_banner','-loglevel','error','-y','-ss',f'{part["start"]:.6f}','-i',str(src),'-an','-vf',filt,'-frames:v',str(part['frames']),'-c:v','libx264','-preset','ultrafast','-crf','23','-threads','2',str(clip)])
+                filt+=','+ffmpeg_filter(part['camera'],comp_w,comp_h,part['camera_first'],part['camera_total'])+',setsar=1'
+            elif scale!=100:filt+=f',scale={round(comp_w*scale/100/2)*2}:{round(comp_h*scale/100/2)*2},crop={comp_w}:{comp_h},setsar=1'
+            # Per-part colour filter (footage-only scope): grade after scale/camera,
+            # before the final format conversion.
+            cf = part.get('color_filter')
+            if cf:
+                cf_expr = ffmpeg_lut_filter_expr(cf, tag=f'dp{i}')
+                if cf_expr:
+                    filt += ',' + cf_expr + ',format=yuv420p'
+            if is_portrait_9_16:
+                if portrait_blur:
+                    fc=(f'[0:v]{filt},split=2[_pfg][_pbg];'
+                        f'[_pbg]scale={width}:{height}:force_original_aspect_ratio=increase,'
+                        f'crop={width}:{height},boxblur=22:3,eq=brightness=-0.06:saturation=0.92[_pbgb];'
+                        f'[_pbgb][_pfg]overlay=0:(H-h)/2:format=auto,setsar=1,format=yuv420p[pout]')
+                else:
+                    fc=f'[0:v]{filt},pad={width}:{height}:0:(oh-ih)/2:black,setsar=1,format=yuv420p[pout]'
+                _run([ff,'-hide_banner','-loglevel','error','-y','-ss',f'{part["start"]:.6f}','-i',str(src),'-an','-filter_complex',fc,'-map','[pout]','-frames:v',str(part['frames']),'-c:v','libx264','-preset','ultrafast','-crf','23','-threads','2',str(clip)])
+            else:
+                filt+=',format=yuv420p'
+                _run([ff,'-hide_banner','-loglevel','error','-y','-ss',f'{part["start"]:.6f}','-i',str(src),'-an','-vf',filt,'-frames:v',str(part['frames']),'-c:v','libx264','-preset','ultrafast','-crf','23','-threads','2',str(clip)])
             with av.open(str(clip)) as media:
                 if not media.streams.video or media.streams.video[0].frames!=part['frames']:raise ValueError('A source did not decode enough frames; preview stopped rather than freezing or looping.')
             return clip

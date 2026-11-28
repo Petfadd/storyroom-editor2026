@@ -315,27 +315,100 @@ async function docLoadCutawayFile(input){
 // v23: tick rows (or Select all), then Approve selected. Each row that passes the checks
 // is approved; a row that cannot be is left off with its reason shown under it.
 const docCutawaySel=new Set();let docCutawayRejected={};
+let docCutawaySettings={auto_enabled:true,auto_approve:true,prefer_variety:true,default_transition:'cut',photo_motion:'auto'};
+let docCutawayLibrary=[];
+
 async function docRefreshCutaways(){
  const box=document.getElementById('doc-cutaway-status');if(!box||!docPid)return;
  try{const state=await api(`/api/projects/${docPid}/documentary-cutaways`);if(!document.getElementById('doc-cutaway-status'))return;
   window.docCutawayState=state.cutaways||[];
+  docCutawaySettings=state.settings||docCutawaySettings;
+  docCutawayLibrary=state.library||[];
   const ids=new Set(docCutawayState.map(x=>x.id));for(const id of [...docCutawaySel])if(!ids.has(id))docCutawaySel.delete(id);
   docRedrawCutaways();
  }catch(e){box.textContent='Cutaway status unavailable: '+e.message}
 }
+function _fmtCutMs(ms){const s=Math.max(0,(Number(ms)||0)/1000);const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sec=(s%60).toFixed(3).padStart(6,'0');return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${sec}`}
 function docCutawayListHTML(){
  const rows=window.docCutawayState||[],active=rows.filter(x=>x.approved).length,n=docCutawaySel.size;
- if(!rows.length)return '<p><strong>0 planned · 0 active</strong></p>';
- const all=n===rows.length,some=n>0&&!all;
- return `<div class="cutaway-bar"><label class="check-label cutaway-all"><input type="checkbox" id="doc-cutaway-all" ${all?'checked':''} onchange="docSelectAllCutaways(this.checked)"> Select all</label>
+ const autoOn=docCutawaySettings.auto_enabled!==false;
+ const headerBar=`<div class="cutaway-bar" style="flex-wrap:wrap;gap:6px;margin-bottom:8px">
+  <button type="button" class="new" onclick="docAnalyseCutaways()">Auto-Analyse Soundbites</button>
+  <label class="check-label" style="margin-left:4px"><input type="checkbox" ${autoOn?'checked':''} onchange="docPatchCutawaySettings({auto_enabled:this.checked})"> Auto-cutaways on build</label>
+  <span class="cutaway-spacer"></span>
+  <select onchange="docPatchCutawaySettings({default_transition:this.value})" title="Default cutaway transition">
+   <option value="cut" ${docCutawaySettings.default_transition==='cut'?'selected':''}>Default: Hard Cut</option>
+   <option value="fadefast" ${docCutawaySettings.default_transition==='fadefast'?'selected':''}>Default: Fast Fade</option>
+   <option value="dissolve" ${docCutawaySettings.default_transition==='dissolve'?'selected':''}>Default: Soft Dissolve</option>
+  </select>
+ </div>`;
+ if(!rows.length)return `${headerBar}<p><strong>0 planned · 0 active</strong> — Click <em>Auto-Analyse Soundbites</em> to transcribe interview audio locally and match verified project photos &amp; B-roll without touching soundbite audio.</p>`;
+ const all=n===rows.length;
+ const libOpts=(cur)=>docCutawayLibrary.map(a=>`<option value="${E(a.name)}" ${a.name===cur?'selected':''}>${E(a.name)} (${a.kind})</option>`).join('');
+ return `${headerBar}<div class="cutaway-bar"><label class="check-label cutaway-all"><input type="checkbox" id="doc-cutaway-all" ${all?'checked':''} onchange="docSelectAllCutaways(this.checked)"> Select all</label>
   <strong>${rows.length} planned · ${active} active${n?` · ${n} ticked`:''}</strong><span class="cutaway-spacer"></span>
   <button type="button" class="new" onclick="docApproveCutaways(true)" ${n?'':'disabled'}>Approve selected${n?` (${n})`:''}</button>
   <button type="button" class="secondary" onclick="docApproveCutaways(false)" ${rows.some(x=>x.approved&&docCutawaySel.has(x.id))?'':'disabled'}>Turn off selected</button>
   <button type="button" class="secondary" onclick="docClearCutaways()">Clear cutaway plan</button></div>
-  <p class="small">Check each picture against what the speaker is saying, then approve. The interview audio is never changed.</p>
-  ${rows.map(x=>{const why=docCutawayRejected[x.id];return `<div class="notice cutaway-row ${x.approved?'is-active':''} ${why?'is-rejected':''}" style="margin:6px 0"><label class="check-label"><input type="checkbox" ${docCutawaySel.has(x.id)?'checked':''} onchange="docTickCutaway('${E(x.id)}',this.checked)">
-  <strong>${E(x.id)}</strong> · Beat ${E(x.soundbite_beat)} · ${E(x.picture_source)} · ${(x.timeline_in_ms/1000).toFixed(3)}–${(x.timeline_out_ms/1000).toFixed(3)}s <span class="cutaway-pill">${x.approved?'ACTIVE':'Not active'}</span></label>
-  <p class="small">${E(x.reason||'No editorial evidence supplied')}</p>${why?`<p class="small cutaway-why">Could not approve: ${E(why)}</p>`:''}</div>`}).join('')}`;
+  <p class="small">Speaker &rarr; Cutaway &rarr; Speaker picture switches only. Soundbite audio &amp; narrator SRT remain 100% untouched.</p>
+  ${rows.map(x=>{const why=docCutawayRejected[x.id];const isImg=x.source_in_ms==null;
+   return `<div class="notice cutaway-row ${x.approved?'is-active':''} ${why?'is-rejected':''}" style="margin:8px 0">
+   <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:space-between">
+    <label class="check-label"><input type="checkbox" ${docCutawaySel.has(x.id)?'checked':''} onchange="docTickCutaway('${E(x.id)}',this.checked)">
+    <strong>${E(x.id)}</strong> · Beat ${E(x.soundbite_beat)} · <code>${E(x.picture_source)}</code> · ${(x.timeline_in_ms/1000).toFixed(2)}–${(x.timeline_out_ms/1000).toFixed(2)}s
+    <span class="cutaway-pill">${x.approved?'ACTIVE':'OFF'}</span>
+    ${x.origin==='auto'?'<span class="cutaway-pill" style="opacity:.8">AUTO</span>':''}
+    ${x.locked?'<span class="cutaway-pill">LOCKED</span>':''}</label>
+    <div style="display:flex;gap:4px;flex-wrap:wrap">
+     <button type="button" class="secondary small" onclick="docPatchSingleCutaway('${E(x.id)}',{approved:${!x.approved}})">${x.approved?'Disable':'Enable'}</button>
+     <button type="button" class="secondary small" onclick="docPatchSingleCutaway('${E(x.id)}',{locked:${!x.locked}})">${x.locked?'Unlock':'Lock'}</button>
+     <button type="button" class="secondary small" onclick="docPatchSingleCutaway('${E(x.id)}',{action:'regenerate'})" ${x.locked?'disabled':''}>Regenerate</button>
+     <button type="button" class="secondary small" onclick="docPatchSingleCutaway('${E(x.id)}',{action:'remove'})">Remove</button>
+    </div>
+   </div>
+   ${x.spoken_statement?`<p class="small" style="margin:4px 0 2px"><strong>Spoken trigger:</strong> &ldquo;${E(x.spoken_statement)}&rdquo;</p>`:''}
+   <p class="small" style="margin:2px 0"><strong>Editorial match:</strong> ${E(x.editorial_reason||x.reason||'Verified visual match')} ${x.source_reference?`· <em>${E(x.source_reference)}</em>`:''}</p>
+   <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px">
+    <label class="small">Media: <select onchange="docPatchSingleCutaway('${E(x.id)}',{picture_source:this.value})">${libOpts(x.picture_source)}</select></label>
+    <label class="small">IN: <input type="text" value="${_fmtCutMs(x.timeline_in_ms)}" style="width:98px" onchange="docPatchSingleCutaway('${E(x.id)}',{timeline_in_ms:this.value})"></label>
+    <label class="small">OUT: <input type="text" value="${_fmtCutMs(x.timeline_out_ms)}" style="width:98px" onchange="docPatchSingleCutaway('${E(x.id)}',{timeline_out_ms:this.value})"></label>
+    <label class="small">Transition: <select onchange="docPatchSingleCutaway('${E(x.id)}',{transition_in:this.value,transition_out:this.value})">
+     <option value="cut" ${(x.transition_in||'cut')==='cut'?'selected':''}>Hard Cut</option>
+     <option value="fadefast" ${x.transition_in==='fadefast'?'selected':''}>Fast Fade</option>
+     <option value="dissolve" ${x.transition_in==='dissolve'?'selected':''}>Soft Dissolve</option>
+    </select></label>
+    ${isImg?`<label class="small">Photo motion: <select onchange="docPatchSingleCutaway('${E(x.id)}',{photo_motion:this.value})">
+     <option value="auto" ${(x.photo_motion||'auto')==='auto'?'selected':''}>Auto Subtle</option>
+     <option value="zoom_in" ${x.photo_motion==='zoom_in'?'selected':''}>Slow Push In</option>
+     <option value="zoom_out" ${x.photo_motion==='zoom_out'?'selected':''}>Slow Pull Out</option>
+     <option value="pan_right" ${x.photo_motion==='pan_right'?'selected':''}>Gentle Pan Right</option>
+     <option value="pan_left" ${x.photo_motion==='pan_left'?'selected':''}>Gentle Pan Left</option>
+     <option value="none" ${x.photo_motion==='none'?'selected':''}>Static</option>
+    </select></label>`:''}
+   </div>
+   ${why?`<p class="small cutaway-why">Could not approve: ${E(why)}</p>`:''}</div>`}).join('')}`;
+}
+async function docAnalyseCutaways(){
+ try{
+  toast('Transcribing soundbites & matching verified visuals…');
+  const res=await api(`/api/projects/${docPid}/documentary-cutaways/analyse`,'POST',{});
+  docCutawayRejected={};
+  P=await api(`/api/projects/${docPid}`);await docRefreshCutaways();reloadDocTimeline();
+  toast(`${res.generated_count||0} verified cutaway${res.generated_count===1?'':'s'} matched (${res.active||0} active). Soundbite audio untouched.`);
+ }catch(e){toast('Cutaway analysis: '+e.message)}
+}
+async function docPatchCutawaySettings(patch){
+ try{
+  const res=await api(`/api/projects/${docPid}/documentary-cutaways/settings`,'PATCH',patch);
+  docCutawaySettings=res.settings||docCutawaySettings;docRedrawCutaways();
+ }catch(e){toast(e.message)}
+}
+async function docPatchSingleCutaway(cid,patch){
+ try{
+  await api(`/api/projects/${docPid}/documentary-cutaways/${encodeURIComponent(cid)}`,'PATCH',patch);
+  P=await api(`/api/projects/${docPid}`);await docRefreshCutaways();reloadDocTimeline();
+  toast(`${cid} updated.`);
+ }catch(e){toast(e.message);docRefreshCutaways()}
 }
 function docRedrawCutaways(){const box=document.getElementById('doc-cutaway-status');if(!box)return;box.innerHTML=docCutawayListHTML();const all=document.getElementById('doc-cutaway-all');if(all){const n=docCutawaySel.size,t=(window.docCutawayState||[]).length;all.indeterminate=n>0&&n<t}}
 function docTickCutaway(id,on){on?docCutawaySel.add(id):docCutawaySel.delete(id);docRedrawCutaways()}

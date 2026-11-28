@@ -49,18 +49,31 @@
      <strong>Cut ${docTr.index+1} of ${docTr.cuts.length}</strong>
      <button type="button" onclick="docTrStep(1)" ${docTr.index<docTr.cuts.length-1?'':'disabled'} aria-label="Next cut">▶</button>
      <span>at ${fmtAt(cut.at_s)} · ${E(cut.from)} → ${E(cut.to)}${cut.into_speaker?' · into a sound bite':''}</span>
+     ${cut.is_opening_hook?`<span class="doc-tr-moment" style="background:#b94a3e;color:#fff">${cut.hook_role==='hook_release'?'OPENING HOOK → MAIN STORY':'OPENING HOOK EXCHANGE'}</span>`:''}
+     ${cut.locked?'<span class="doc-tr-moment">LOCKED</span>':''}
      <button type="button" onclick="docTrPreview('applied')">▶ Watch applied transition</button>
     </div>
     <div class="doc-tr-comparison" aria-live="polite">
-     <span>Applied: <strong>${E(labelOf(cut.transition||'cut'))}</strong> (${E(cut.source==='auto'?'Auto':cut.source==='script'?'Script':cut.source==='manual'?'Manual':'Default')})</span>
-     <span class="doc-tr-suggest">Suggested: <strong>${E(labelOf(cut.suggested||'cut'))}</strong> (not applied)</span>
+     <span>Applied: <strong>${E(labelOf(cut.transition||'cut'))}</strong> (${cut.frames?`${(cut.frames/30).toFixed(2)}s / ${cut.frames}f · `:''}${E(cut.source==='auto'?'Auto':cut.source==='script'?'Script':cut.source==='manual'?'Manual':'Default')})</span>
+     <span class="doc-tr-suggest">Suggested: <strong>${E(labelOf(cut.suggested||'cut'))}</strong></span>
     </div>
     <p class="small doc-tr-reason">${cut.suggested_moment?`<span class="doc-tr-moment">${E(String(cut.suggested_moment).replace(/_/g,' '))}</span> `:''}<strong>Why:</strong> ${E(cut.suggested_reason||'No scene evidence yet; use a hard cut.')}</p>
     ${previewPictures(cut)}
-    <div class="doc-tr-actions">
+    <div class="doc-tr-actions" style="flex-wrap:wrap;gap:6px">
      <button type="button" onclick="docTrPreview('applied')">▶ Preview applied</button>
      <button type="button" onclick="docTrPreview('suggested')">▶ Preview suggested</button>
-     <button type="button" onclick="docTrApplySuggestion()" ${cut.suggested===cut.transition?'disabled':''}>Apply suggestion to this cut</button>
+     <button type="button" onclick="docTrApplySuggestion()" ${cut.suggested===cut.transition?'disabled':''}>Apply suggestion</button>
+     <button type="button" onclick="docTrApply({action:'regenerate_one',scene_id:'${E(cut.scene_id)}',style:docTr.style,duration:docTr.duration})" ${cut.locked?'disabled':''}>Regenerate this cut</button>
+     <button type="button" onclick="docTrApply({action:'lock',scene_id:'${E(cut.scene_id)}',locked:${!cut.locked}})">${cut.locked?'Unlock cut':'Lock cut'}</button>
+     <button type="button" onclick="docTrApply({action:'set',scene_id:'${E(cut.scene_id)}',key:'cut'})" ${cut.transition==='cut'?'disabled':''}>Reset to Hard Cut</button>
+     <label class="small" style="display:inline-flex;align-items:center;gap:4px">Frames:
+      <input type="number" min="4" max="60" value="${cut.frames||14}" style="width:56px" ${cut.transition==='cut'?'disabled':''} onchange="docTrApply({action:'set',scene_id:'${E(cut.scene_id)}',key:'${E(cut.transition)}',frames:Math.max(4,Math.min(60,parseInt(this.value,10)||14))})">
+     </label>
+     <label class="small" style="display:inline-flex;align-items:center;gap:4px">Audio:
+      <select onchange="docTrApply({action:'audio',scene_id:'${E(cut.scene_id)}',audio:this.value})" ${cut.transition==='cut'?'disabled':''}>
+       ${(docTr.catalogue?.audio_profiles||[]).map(ap=>`<option value="${ap.key}" ${(cut.audio||'clean')===ap.key?'selected':''}>${E(ap.label)}</option>`).join('')}
+      </select>
+     </label>
     </div>
     <div class="doc-tr-scope">
      <label><input type="radio" name="doc-tr-scope" value="one" ${docTr.scope==='one'?'checked':''} onchange="docTrScope('one')"> This cut</label>

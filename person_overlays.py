@@ -1023,6 +1023,39 @@ def plan(project, root, sound_plan=None):
         if remaining != [(float(window['start_ms']), float(window['end_ms']))]:
             result['notes'].append(f"{window['name']}: photo window was trimmed around explicitly scripted video.")
     windows = safe_windows
+    # Avoid overlapping active Motion Graphics sequences so Picture Cards and Motion Graphics never double-stack.
+    mg_state = project.get('motion_graphics') or {}
+    if mg_state.get('enabled'):
+        mg_spans = []
+        for s in mg_state.get('sequences') or []:
+            if s.get('enabled', True) is False:
+                continue
+            try:
+                sa = float(s['start_s']) * 1000.0 - 250.0
+                sb = float(s['end_s']) * 1000.0 + 250.0
+                if sb > sa:
+                    mg_spans.append((sa, sb))
+            except (KeyError, TypeError, ValueError):
+                continue
+        if mg_spans:
+            mg_safe = []
+            for window in windows:
+                rem = [(float(window['start_ms']), float(window['end_ms']))]
+                for a, b in mg_spans:
+                    nxt = []
+                    for x, y in rem:
+                        if b <= x or a >= y:
+                            nxt.append((x, y))
+                        else:
+                            if x < a:
+                                nxt.append((x, a))
+                            if b < y:
+                                nxt.append((b, y))
+                    rem = nxt
+                for x, y in rem:
+                    if y - x >= conf['min_ms']:
+                        mg_safe.append(dict(window, start_ms=int(round(x)), end_ms=int(round(y))))
+            windows = mg_safe
     # Rotate only verified, actual planned appearances, independently for each
     # person. A single image still works exactly as before. The order is stable
     # across preview/export and project reloads; no immediate repeat until the
@@ -1664,8 +1697,16 @@ def render_filters(project, root, sound_plan, width, height, rate, work, first_i
     `cache` (a dict) keeps the plan and card files between calls for the same render.
     """
     conf = settings(project)
+    from name_label_engine import default_label_settings, plan_animated_name_labels, render_animated_label_filters
+    nl_cfg = default_label_settings(project)
+
     if not conf['enabled']:
-        return [], [], 0
+        if not nl_cfg['enabled']:
+            return [], [], 0
+        return render_animated_label_filters(
+            project, root, sound_plan, width, height, rate, first_input,
+            between=between, in_label='base', out_label='cards',
+        )
     if cache is not None and 'plan' in cache:
         data = cache['plan']
     else:
@@ -1675,6 +1716,11 @@ def render_filters(project, root, sound_plan, width, height, rate, work, first_i
     people = {p['id']: p for p in project.get('people') or []}
     windows = [w for w in data['windows'] if w['person_id'] in people]
     if not windows:
+        if nl_cfg['enabled']:
+            return render_animated_label_filters(
+                project, root, sound_plan, width, height, rate, first_input,
+                between=between, in_label='base', out_label='cards',
+            )
         return [], [], 0
     inputs, steps, label = [], [], 'base'
     cards = cache.setdefault('cards', {}) if cache is not None else {}
@@ -1694,8 +1740,8 @@ def render_filters(project, root, sound_plan, width, height, rate, work, first_i
             continue
         original_person = people[w['person_id']]
         person = photo_person(original_person, w.get('photo_index', 0))
-        # v17: the name shows only at the person's first introduction (name_intro).
-        local_conf = dict(conf, show_label=bool(w.get('name_intro')))
+        replace_portrait_lbl = bool(nl_cfg.get('replace_portrait_labels', True))
+        local_conf = dict(conf, show_label=bool(w.get('name_intro')) and not (nl_cfg['enabled'] and replace_portrait_lbl))
         partner = None
         if w.get('partner_id') in people:
             partner = photo_person(people[w['partner_id']], w.get('partner_index', 0))
@@ -1785,6 +1831,31 @@ def render_filters(project, root, sound_plan, width, height, rate, work, first_i
                      f"enable='{_frames_on(f0, f1, fr)}'[{nxt}]")
         label = nxt
     if steps:
-        # The last overlay is the graph's output.
-        steps[-1] = steps[-1][:steps[-1].rindex('[')] + '[cards]'
+        # The last overlay is the graph's output (or feeds into animated name labels).
+        card_out_lbl = 'cards_pre_nl' if nl_cfg['enabled'] else 'cards'
+        steps[-1] = steps[-1][:steps[-1].rindex('[')] + f'[{card_out_lbl}]'
+        if nl_cfg['enabled']:
+            nl_in, nl_steps, nl_used = render_animated_label_filters(
+                project, root, sound_plan, width, height, rate, next_input,
+                between=between, in_label='cards_pre_nl', out_label='cards',
+            )
+            if nl_used:
+                inputs += nl_in
+                steps += nl_steps
+                used += nl_used
+            else:
+                steps[-1] = steps[-1][:steps[-1].rindex('[')] + '[cards]'
+    elif nl_cfg['enabled']:
+        nl_in, nl_steps, nl_used = render_animated_label_filters(
+            project, root, sound_plan, width, height, rate, next_input,
+            between=between, in_label='base', out_label='cards',
+        )
+        inputs += nl_in
+        steps += nl_steps
+        used += nl_used
     return inputs, steps, (len(windows) if between is None else used)
+
+
+def plan_animated_name_labels(project, root, sound_plan=None):
+    from name_label_engine import plan_animated_name_labels as _plan_nl
+    return _plan_nl(project, root, sound_plan)

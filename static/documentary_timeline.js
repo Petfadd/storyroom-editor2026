@@ -155,7 +155,10 @@ function docRenderProgram(){
   $('#preview-mode').textContent='BROWSER REVIEW · LIVE APPROXIMATE TRANSITIONS';
   return;
  }
- const prepare=$('#documentary-prepare-timeline');prepare.hidden=!!(P?.edit_mode==='documentary'&&P?.script_reading?.status==='not_detailed'&&!scenes().length);prepare.disabled=!d||d.loading||['running','queued'].includes(d.status);prepare.textContent=['running','queued'].includes(d?.status)?'Preparing timeline preview…':(P?.documentary_beat_review?'Rebuild timeline from latest script':ready?'Refresh timeline preview':'Prepare timeline preview');prepare.title=d?.direct?'Browser review playback; cuts may be approximate and the preview has no fade.':'';
+ const prepare=$('#documentary-prepare-timeline');prepare.hidden=!!(P?.edit_mode==='documentary'&&P?.script_reading?.status==='not_detailed'&&!scenes().length);prepare.disabled=!d||d.loading||['running','queued'].includes(d.status);
+ const _rbIcon='<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>';
+ prepare.innerHTML=_rbIcon+`<span>${['running','queued'].includes(d?.status)?'Rebuilding…':'Rebuild'}</span>`;
+ prepare.title=d?.direct?'Rebuild timeline from latest script (browser review playback)':'Rebuild timeline preview';
  sourceNode.pause();nextSourceNode.pause();sourceNode.muted=true;nextSourceNode.muted=true;sourceNode.classList.remove('is-active');nextSourceNode.classList.remove('is-active');imageNode.hidden=true;editorMaster=true;
  if(ready&&d.direct){if(narrNode.getAttribute('src')!==d.url){narrNode.pause();narrNode.src=d.url;narrNode.load();docDirectEvent=null;docPictureAt=null;docResetStandby();liveNode=masterNode}masterNode.muted=true;masterNode.classList.add('is-active');$('#monitor-empty').hidden=true;$('#preview-mode').textContent='BROWSER REVIEW · LIVE APPROXIMATE TRANSITIONS';if(!editorPlaying&&!docShowOpeningPoster(d))docDirectSwitch(narrNode.currentTime||0,false);return}
  narrNode.pause();
@@ -283,12 +286,19 @@ function docGroupedPictureClips(groups){
 let docTrackCache={};
 function docTrackKey(d,part){
  const sel=[...selectedSlotIds].sort().join(',');
- const scale=slotScalePreview?slotScalePreview.value+'@'+[...slotScalePreview.ids].sort().join(','):'';
- return [part,d.id,d.revision,timelineZoom,sel,scale,d.duration,d.segments.length].join('|');
+ const scale=slotScalePreview?(slotScalePreview.value+':'+(slotScalePreview.panY??0)+':'+(slotScalePreview.panX??0)+'@'+[...slotScalePreview.ids].sort().join(',')):'';
+ const aSel=window.selectedAudioTrackItems?[...window.selectedAudioTrackItems].sort().join(','):'';
+ return [part,d.id,d.revision,timelineZoom,sel,scale,aSel,d.duration,d.segments.length,docMusic?.enabled?1:0,docMusic?.filename||''].join('|');
 }
 function docRenderTimeline(){
  window.mgRenderTrack?.();
+ window.nlRenderTrack?.();
  const d=window.docTimelineData;const button=$('#documentary-prepare-timeline');button.hidden=false;
+ if(typeof minTimelineZoom==='function'){
+  const minZ=minTimelineZoom(d?.duration);
+  const zSlider=$('#zoom');
+  if(zSlider&&Math.abs(Number(zSlider.min)-minZ)>0.005)zSlider.min=String(minZ);
+ }
  // An error and a load in progress both leave the tracks empty, so they must not
  // paint the same "loading" note: a failure sat there looking like a load that
  // never finished, with no way to tell what had gone wrong.
@@ -328,16 +338,38 @@ function docRenderTimeline(){
    const scene=items[i],next=items[i+1];if(!scene.transition||scene.transition==='cut')continue;
    if(scene.asset_id===next.asset_id&&Math.abs(Number(next.in_s||0)-Number(scene.in_s||0))<.002)continue;
    const at=next.frame_in/30,key=String(scene.transition).replace(/[^a-z0-9-]/gi,'');
-   clips.push(`<button type="button" class="doc-applied-transition" style="left:${at*timelineZoom}px" title="Applied transition: ${E(scene.transition)}. Open transition preview." onclick="openTransitionLibrary('${scene.id}')" aria-label="Applied transition ${E(scene.transition)}">↔</button>`);
+   clips.push(`<button type="button" class="doc-applied-transition" style="left:${at*timelineZoom}px" title="Applied transition: ${E(scene.transition)}. Click to adjust transition settings." onclick="window.selectTransitionBoundary?window.selectTransitionBoundary('${scene.id}',${at}):openTransitionLibrary('${scene.id}')" aria-label="Applied transition ${E(scene.transition)}">↔</button>`);
   }
   docTrackCache.videoKey=videoKey;docTrackCache.video=clips.join('');$('#video-track').innerHTML=docTrackCache.video;docShowCutawayMarkers()
  }
- if(docTrackCache.captionKey!==docTrackKey(d,'captions'))$('#caption-track').innerHTML=(()=>{const key=docTrackKey(d,'captions');const html=(P?.srt?.blocks||[]).flatMap((b,i)=>docNarrationSpans(b.start_ms/1000,b.end_ms/1000).map(span=>`<div class="caption-block" data-caption-index="${i}" title="${E(b.text)}" style="left:${span.start*timelineZoom}px;width:${Math.max(2,(span.end-span.start)*timelineZoom-1)}px" onclick="docSeekTimeline(${span.start},true)">${E(b.text)}</div>`)).join('')+'<span class="caption-note" style="left:8px">SRT REFERENCE · ORIGINAL UNCHANGED</span>';docTrackCache.captionKey=key;docTrackCache.caption=html;return html})();
- if(!videoHit)$('#doc-source-track').innerHTML=d.segments.filter(seg=>seg.kind==='sound_bite').map(seg=>`<div class="audio-clip doc-audio-bite" role="button" tabindex="0" title="Drag to move the sound bite; narration splits at its new position" data-bite="${E(seg.id)}" data-start="${seg.source_in_s}" data-end="${seg.source_out_s}" style="left:${seg.timeline_in_s*timelineZoom}px;width:${Math.max(3,(seg.timeline_out_s-seg.timeline_in_s)*timelineZoom-1)}px" onpointerdown="docStartBiteDrag(event)"><canvas class="audio-waveform speech-wave" aria-hidden="true"></canvas><div class="audio-label"><strong>↔ Footage speech · ${E(seg.asset_name)}</strong><span>Source ${docTime(seg.source_in_s)}–${docTime(seg.source_out_s)} · drag to move</span></div></div>`).join('');
- if(!videoHit)$('#audio-track').innerHTML=d.segments.filter(seg=>seg.kind==='narration'||seg.kind==='picture_tail').map(seg=>{const width=Math.max(3,(seg.timeline_out_s-seg.timeline_in_s)*timelineZoom-1),left=seg.timeline_in_s*timelineZoom;
-  if(seg.kind==='picture_tail')return `<div class="audio-clip doc-tail" style="left:${left}px;width:${width}px" title="Silent picture tail"></div>`;
-  return `<div class="audio-clip doc-narration" role="button" tabindex="0" style="left:${left}px;width:${width}px" onclick="seekAudioTrack(event)"><canvas class="audio-waveform" data-start="${seg.source_in_s}" data-end="${seg.source_out_s}" aria-hidden="true"></canvas><div class="audio-label"><strong>♫ ${E(P.voiceover?.name||'Narration')}</strong><span>${docTime(seg.source_in_s)}–${docTime(seg.source_out_s)}</span></div></div>`;
- }).join('');
+ if(docTrackCache.captionKey!==docTrackKey(d,'captions'))$('#caption-track').innerHTML=(()=>{const key=docTrackKey(d,'captions');const html=(P?.srt?.blocks||[]).flatMap((b,i)=>docNarrationSpans(b.start_ms/1000,b.end_ms/1000).map(span=>`<div class="caption-block" data-caption-index="${i}" title="${E(b.text)}" style="left:${span.start*timelineZoom}px;width:${Math.max(2,(span.end-span.start)*timelineZoom-1)}px" onclick="window.selectCaptionBlock?window.selectCaptionBlock(${i},${span.start}):docSeekTimeline(${span.start},true)">${E(b.text)}</div>`)).join('')+'<span class="caption-note" style="left:8px">SRT REFERENCE · ORIGINAL UNCHANGED</span>';docTrackCache.captionKey=key;docTrackCache.caption=html;return html})();
+ if(!videoHit){
+  const aSel=window.selectedAudioTrackItems||new Set();
+  $('#doc-source-track').innerHTML=d.segments.filter(seg=>seg.kind==='sound_bite').map((seg,idx)=>{
+   const itemId=`clip:${seg.id||idx}`;
+   return `<div class="audio-clip doc-audio-bite${aSel.has(itemId)?' is-track-selected':''}" role="button" tabindex="0" title="Click or Ctrl+Click to select · Drag to move sound bite" data-audio-track="clip" data-audio-item="${E(itemId)}" data-bite="${E(seg.id)}" data-start="${seg.source_in_s}" data-end="${seg.source_out_s}" style="left:${seg.timeline_in_s*timelineZoom}px;width:${Math.max(3,(seg.timeline_out_s-seg.timeline_in_s)*timelineZoom-1)}px" onpointerdown="docStartBiteDrag(event)" onclick="window.handleAudioTrackItemClick?.(event,'clip','${E(itemId)}',${seg.timeline_in_s})"><canvas class="audio-waveform speech-wave" aria-hidden="true"></canvas><div class="audio-label"><strong>↔ Footage speech · ${E(seg.asset_name)}</strong><span>Source ${docTime(seg.source_in_s)}–${docTime(seg.source_out_s)}</span></div></div>`;
+  }).join('');
+  $('#audio-track').innerHTML=d.segments.filter(seg=>seg.kind==='narration'||seg.kind==='picture_tail').map((seg,idx)=>{
+   const width=Math.max(3,(seg.timeline_out_s-seg.timeline_in_s)*timelineZoom-1),left=seg.timeline_in_s*timelineZoom;
+   if(seg.kind==='picture_tail')return `<div class="audio-clip doc-tail" style="left:${left}px;width:${width}px" title="Silent picture tail"></div>`;
+   const itemId=`narration:${idx}`;
+   return `<div class="audio-clip doc-narration${aSel.has(itemId)?' is-track-selected':''}" role="button" tabindex="0" data-audio-track="narration" data-audio-item="${E(itemId)}" style="left:${left}px;width:${width}px" onclick="window.handleAudioTrackItemClick?window.handleAudioTrackItemClick(event,'narration','${E(itemId)}',${seg.timeline_in_s}):seekAudioTrack(event)"><canvas class="audio-waveform" data-start="${seg.source_in_s}" data-end="${seg.source_out_s}" aria-hidden="true"></canvas><div class="audio-label"><strong>♫ ${E(P.voiceover?.name||'Narration')}</strong><span>${docTime(seg.source_in_s)}–${docTime(seg.source_out_s)}</span></div></div>`;
+  }).join('');
+  const mTrack=$('#music-track'),mLabel=$('#music-label');
+  if(mTrack){
+   const hasMusic=!!(docMusic?.file_present||P?.music?.filename);
+   if(mLabel)mLabel.hidden=!hasMusic;
+   mTrack.hidden=!hasMusic;
+   if(hasMusic){
+    const mSegs=d.segments.filter(seg=>seg.kind==='narration');
+    mTrack.innerHTML=(mSegs.length?mSegs:[{timeline_in_s:0,timeline_out_s:d.duration}]).map((seg,idx)=>{
+     const itemId=`music:${idx}`;
+     const left=seg.timeline_in_s*timelineZoom,w=Math.max(4,(seg.timeline_out_s-seg.timeline_in_s)*timelineZoom-1);
+     return `<div class="audio-clip doc-music-clip${docMusic?.enabled===false?' is-muted':''}${aSel.has(itemId)?' is-track-selected':''}" role="button" tabindex="0" data-audio-track="music" data-audio-item="${E(itemId)}" style="left:${left}px;width:${w}px" onclick="window.handleAudioTrackItemClick?.(event,'music','${E(itemId)}',${seg.timeline_in_s})"><div class="audio-label"><strong>♪ ${E(docMusic?.original_name||docMusic?.filename||'Background music')}</strong><span>${docMusic?.enabled===false?'Muted':(docTrackVolume.music||35)+'% ducked bed'}</span></div></div>`;
+    }).join('');
+   }else mTrack.innerHTML='';
+  }
+ }
  // Waveforms are drawn after the clips have painted, and only when their canvases
  // were rebuilt: redrawing every canvas on an unchanged timeline cost ~40 ms.
  if(!videoHit)requestAnimationFrame(()=>{if(P?.voiceover?.url)loadNarrationWaveform(P.voiceover);loadDocBiteWaveforms()});
@@ -623,36 +655,54 @@ function docSegmentAt(t){
  return docSegmentCache>=0?rows[docSegmentCache]:rows.at(-1);
 }
 function docBaseAt(t){const seg=docSegmentAt(t);if(!seg)return 0;return seg.kind==='sound_bite'?seg.narration_resume_s:Math.min(seg.source_out_s,seg.source_in_s+Math.max(0,t-seg.timeline_in_s))}
-function docSelectAt(i,t,event){if(!leave())return;/* docSeekTimeline keeps playing if it was */if(event&&(event.ctrlKey||event.metaKey)){const id=scenes()[i].id;if(selectedSlotIds.has(id))selectedSlotIds.delete(id);else selectedSlotIds.add(id)}else selectedSlotIds=new Set([scenes()[i].id]);sceneIndex=i;docSeekTimeline(t,false);renderInspector(true);markSelected();syncPictureScale()}
+function docSelectAt(i,t,event){if(!leave())return;window.mgCloseIndividualInspector?.(true);window.setInspectorContext?.('shot');/* docSeekTimeline keeps playing if it was */if(event&&(event.ctrlKey||event.metaKey)){const id=scenes()[i].id;if(selectedSlotIds.has(id))selectedSlotIds.delete(id);else selectedSlotIds.add(id)}else selectedSlotIds=new Set([scenes()[i].id]);sceneIndex=i;docSeekTimeline(t,false);renderInspector(true);markSelected();syncPictureScale()}
 function docSelectScene(i,event){const s=scenes()[i],span=s&&docPictureSpans(s.frame_in/30,s.frame_out/30)[0];if(span)docSelectAt(i,span.start,event)}
 // Dragging the playhead: show the picture as fast as the files allow, never queue up
 // work. The visible player is nudged when it already holds the right file; another
 // file is loaded only when no load is in flight, and that load is allowed to finish.
+let docLastSeekTime=0;
 function docScrubTo(t){
- const d=window.docTimelineData;t=Math.max(0,Math.min(d.duration-.001,t));
+ const d=window.docTimelineData;if(!d?.duration)return;
+ t=Math.max(0,Math.min(d.duration-.001,t));docLastSeekTime=t;
  if(editorPlaying)pauseEditor();
  try{narrNode.currentTime=Math.min(t,narrNode.duration||t)}catch{}
  movePlayhead(t*timelineZoom);setTimecode(fmt(t),fmt(d.duration||0));
- if(d.status!=='ready'||!d.direct)return;
- const part=docDirectAt(t);if(!part)return;
- const asset=assets().find(a=>a.id===part.asset_id);if(!asset?.url)return;
+ const syncOverlays=()=>{
+  const seg=docSegmentAt(t),scheduled=d?.direct?docDirectAt(t):null,shownKind=scheduled?.kind||seg?.kind;
+  const narrationBeat=!shownKind||shownKind==='narration'||shownKind==='picture_tail';
+  if(typeof updatePersonOverlay==='function')updatePersonOverlay(t);
+  if(typeof window.updateAnimatedNameLabelOverlay==='function')window.updateAnimatedNameLabelOverlay(t);
+  if(typeof updateStickers==='function')updateStickers(t);
+  if(typeof mgSyncMonitor==='function')mgSyncMonitor(t,false,narrationBeat?'narration':'sound_bite',!d?.direct);
+ };
+ if(d.status!=='ready'){syncOverlays();return}
+ if(!d.direct){
+  if(typeof window._coalescedVideoSeek==='function')window._coalescedVideoSeek(masterNode,t);
+  else try{masterNode.currentTime=t}catch{}
+  syncOverlays();
+  return;
+ }
+ const part=docDirectAt(t);if(!part){syncOverlays();return}
+ const asset=assets().find(a=>a.id===part.asset_id);if(!asset?.url){syncOverlays();return}
  const photoFrame=docPhotoFrame(part);
- if(photoFrame){imageNode.src=photoFrame;imageNode.hidden=false;imageNode.classList.add('is-cutaway');docPictureAt=part;return}
+ if(photoFrame){imageNode.src=photoFrame;imageNode.hidden=false;imageNode.classList.add('is-cutaway');docPictureAt=part;syncOverlays();return}
  imageNode.hidden=true;imageNode.classList.remove('is-cutaway');
  const node=liveNode||masterNode,want=Math.max(0,docDesiredTime(part,t));
  if(node.getAttribute('src')===asset.url){
   docPictureAt=part;
+  syncOverlays();
   if(node.seeking){node._scrubTo=want;return}
   try{if(typeof node.fastSeek==='function'&&Math.abs(node.currentTime-want)>1)node.fastSeek(want);else node.currentTime=want}catch{}
   if(!node._scrubHook){node._scrubHook=true;node.addEventListener('seeked',()=>{const x=node._scrubTo;if(x!=null){node._scrubTo=null;try{node.currentTime=x}catch{}}})}
   return;
  }
  if(!docDirectBusy)docDirectSwitch(t,false,true);
+ syncOverlays();
 }
 window.docScrubTo=docScrubTo;
 function docSeekTimeline(t,select=true){const d=window.docTimelineData;if(!d?.duration)return;
  if(playheadDrag&&d.status==='ready'&&d.direct){docScrubTo(t);return}
- if(select&&!leave())return;const was=editorPlaying;pauseEditor();t=Math.max(0,Math.min(d.duration-.001,t));
+ if(select&&!leave())return;const was=editorPlaying;pauseEditor();t=Math.max(0,Math.min(d.duration-.001,t));docLastSeekTime=t;
  // While a drag is in flight, only move the picture and the playhead. The
  // inspector and the scene selection settle once the pointer is released.
  const scrubbing=!!playheadDrag;if(d.status==='ready'){try{if(d.direct){docResetStandby();liveNode=masterNode;narrNode.currentTime=Math.min(t,narrNode.duration||t);docSyncMusic(t,false);masterNode.pause();docStandby().pause();docStandby().classList.remove('is-active');docDirectSwitch(t,false,true)}else masterNode.currentTime=t}catch{}}if(select&&!scrubbing){const base=docBaseAt(t),i=scenes().findIndex(s=>base>=s.frame_in/30&&base<s.frame_out/30);if(i>=0&&i!==sceneIndex){sceneIndex=i;renderInspector();markSelected()}}docUpdatePosition();if(was&&!scrubbing)docPlayTimeline()}
@@ -661,47 +711,47 @@ async function docPlayTimeline(){const token=++docPlayGeneration,d=window.docTim
 // the per-frame position repaint, which used to reset the layer to scale(1).
 // A live slider drag (slotScalePreview) wins over the saved slot scale so the
 // change is visible immediately, before the PATCH has been confirmed.
+function docActiveSceneAtPlayhead(){
+ const d=window.docTimelineData;
+ const all=(typeof scenes==='function'?scenes():[]);
+ if(!all.length)return null;
+ if(!d||d.status!=='ready')return all[sceneIndex]||all[0]||null;
+ const t=d.direct?(narrNode.currentTime||docLastSeekTime||0):(masterNode.currentTime||docLastSeekTime||0);
+ const event=d.direct?docDirectAt(t):null;
+ const onScreen=d.direct?(docPictureAt||event):event;
+ if(onScreen?.scene_id){
+  const found=all.find(s=>s.id===onScreen.scene_id);
+  if(found)return found;
+ }
+ const base=docScenesOnMaster()?t:docBaseAt(t);
+ return all.find(s=>s.frame_in/30<=base&&base<s.frame_out/30)||all[sceneIndex]||all[0]||null;
+}
+window.docActiveSceneAtPlayhead=docActiveSceneAtPlayhead;
 function docApplyPictureScale(){
  const d=window.docTimelineData;
  if(!d||d.status!=='ready'){$('#picture-layer').style.transform='scale(1)';return}
- const t=d.direct?(narrNode.currentTime||0):(masterNode.currentTime||0);
- // In beat playback the schedule says which slot is actually on screen; a
- // sound-bite event has no slot, so fall back to the selected shot.
- const event=d.direct?docDirectAt(t):null;
- const all=(typeof scenes==='function'?scenes():[]);
- // docPictureAt is the slot last put on screen; during a sound bite it is still
- // the picture behind the bite, so the bite never resets the crop.
- const onScreen=d.direct?(docPictureAt||event):event;
- const scene=onScreen?.scene_id?(all.find(s=>s.id===onScreen.scene_id)||all[sceneIndex])
-  :(all.find(s=>s.frame_in/30<=t&&t<s.frame_out/30)||all[sceneIndex]);
+ const t=d.direct?(narrNode.currentTime||docLastSeekTime||0):(masterNode.currentTime||docLastSeekTime||0);
+ const scene=docActiveSceneAtPlayhead();
  if(!scene){$('#picture-layer').style.transform='scale(1)';return}
- // Use one continuous camera only for automatically directed still-image slots.
- // Videos retain original composition; narration and source ranges are untouched.
- const saved=Number(scene.picture_scale??P?.picture_scale??100)||100;
- const live=(typeof slotScalePreview!=='undefined'&&slotScalePreview&&slotScalePreview.ids.has(scene.id))?Number(slotScalePreview.value):saved;
- const pct=Math.max(100,Math.min(200,Number.isFinite(live)?live:saved));
+ const hasPrev=typeof slotScalePreview!=='undefined'&&slotScalePreview&&slotScalePreview.ids?.has(scene.id);
  const layer=$('#picture-layer');
- // Only touch the DOM when it actually changed; this runs every frame.
  const cam=(P?.person_overlays?.settings?.smart_photo_mode===true && scene.camera?.reason?.startsWith('Smart still:'))?scene.camera:null;
  const prog=window.Cinematic&&cam?Cinematic.slotProgress(scene.frame_in/30*1000,scene.frame_out/30*1000,t,30):0;
- const next=cam&&window.Cinematic?Cinematic.camTransform(cam,prog):`scale(${(pct/100).toFixed(4)})`;
+ const customTransform=typeof window.computeSceneCssTransform==='function'
+  ?window.computeSceneCssTransform(scene,hasPrev?slotScalePreview.value:null,hasPrev?slotScalePreview.panY:null,hasPrev?slotScalePreview.panX:null)
+  :`scale(${((Number(scene.picture_scale??100)||100)/100).toFixed(4)})`;
+ const next=(cam&&window.Cinematic&&customTransform==='scale(1)')?Cinematic.camTransform(cam,prog):customTransform;
  if(layer.style.transform!==next)layer.style.transform=next;
 }
 window.docApplyPictureScale=docApplyPictureScale;
-function docUpdatePosition(){const d=window.docTimelineData,t=d?.status==='ready'?(d.direct?narrNode.currentTime||0:masterNode.currentTime||0):0,base=docBaseAt(t),seg=docSegmentAt(t);docApplyPictureScale();setTimecode(fmt(t),fmt(d?.duration||0));movePlayhead(t*timelineZoom);setPlayheadAria(t,d?.duration||0);// The monitor's CC preview is independent of permanent MP4 subtitle burn-in.
- // The editor never forces subtitle export merely because CC preview is on; the text
- // is still available in the Shot inspector and the Documentary panel.
+function docUpdatePosition(){const d=window.docTimelineData,rawClock=d?.direct?(narrNode.currentTime||0):(masterNode.currentTime||0),t=d?.status==='ready'?(editorPlaying?rawClock:((d?.direct?narrNode.readyState:masterNode.readyState)>=1?rawClock:(docLastSeekTime||0))):(docLastSeekTime||0);if(editorPlaying)docLastSeekTime=t;const base=docBaseAt(t),seg=docSegmentAt(t);docApplyPictureScale();setTimecode(fmt(t),fmt(d?.duration||0));movePlayhead(t*timelineZoom);setPlayheadAria(t,d?.duration||0);
  const captionOn=!!editorCC;
- // A sound bite and ordinary footage never carry on-screen text, whatever the
- // script's On-screen caption line says: only a narration beat can show one.
- // The caption and the kind must come from the SAME source. Reading the caption
- // from the schedule while asking the planning clock whether this is a bite let a
- // bite's caption paint over its own footage whenever the two clocks drifted.
  const scheduled=d?.direct?docDirectAt(t):null;
  const shownKind=scheduled?.kind||seg?.kind;
  const narrationBeat=shownKind==='narration'||shownKind==='picture_tail';
  const captions=P?.caption_phrases||[],cueIndex=captionOn&&narrationBeat?findActiveIntervalIndex(captions,base*1000,'start_ms','end_ms'):-1;
- const cue=cueIndex>=0?captions[cueIndex]:null;{const ov=$('#editor-captions'),off=!editorCC||!cue;if(ov.classList.contains('captions-off')!==off)ov.classList.toggle('captions-off',off);if(ov.style.opacity!=='1')ov.style.opacity='1'}fitSrtCaption(cue,base);if(typeof updatePersonOverlay==='function')updatePersonOverlay(t)}
+ const mgHides=narrationBeat&&typeof mgHidesCaptionsAt==='function'&&mgHidesCaptionsAt(t);
+ const cue=cueIndex>=0&&!mgHides?captions[cueIndex]:null;{const ov=$('#editor-captions'),off=!editorCC||!cue;if(ov.classList.contains('captions-off')!==off)ov.classList.toggle('captions-off',off);if(ov.style.opacity!=='1')ov.style.opacity='1'}fitSrtCaption(cue,base);if(typeof updatePersonOverlay==='function')updatePersonOverlay(t);if(typeof window.updateAnimatedNameLabelOverlay==='function')window.updateAnimatedNameLabelOverlay(t);if(typeof mgSyncMonitor==='function')mgSyncMonitor(t,editorPlaying,narrationBeat?'narration':'sound_bite',!d?.direct)}
 function docTick(){
  const d=window.docTimelineData;if(!editorPlaying||d?.status!=='ready')return;
  const t=d.direct?narrNode.currentTime||0:masterNode.currentTime||0;

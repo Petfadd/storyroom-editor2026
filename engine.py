@@ -6,6 +6,7 @@ import cv2
 import imageio_ffmpeg
 import captions as caption_library
 from PIL import Image
+from color_filters import resolve_scene_filter, ffmpeg_lut_filter_expr
 
 # Bump when the picture pipeline changes so cached segments are not reused blindly.
 # Encoder settings for the picture passes. `ultrafast` with a high-quality CRF target is
@@ -40,6 +41,10 @@ XFADE_NAMES = {
     'fadegrays': 'fadegrays', 'hblur': 'hblur', 'wipeleft': 'wipeleft', 'slideright': 'slideright',
     'slideup': 'slideup', 'smoothleft': 'smoothleft', 'circleclose': 'circleclose', 'radial': 'radial',
     'squeezeh': 'squeezeh', 'horzopen': 'horzopen', 'diagtl': 'diagtl',
+    'push_blur_left': 'smoothleft', 'push_blur_right': 'smoothright',
+    'zoom_push_in': 'zoomin', 'zoom_pull_out': 'distance',
+    'film_flash': 'fade', 'shutter_roll': 'smoothdown',
+    'focus_pull': 'hblur', 'dip_charcoal': 'fadeblack', 'split_dossier': 'horzopen',
 }
 
 
@@ -286,13 +291,28 @@ class RenderJob:
                            f'[back][front]overlay=(W-w)/2:(H-h)/2:shortest=1,trim=end_frame={frames}[picture]')
             else: graph=f'[0:v]{prefix},scale={ow}:{oh},trim=end_frame={frames}[picture]'
         scale=shot.get('picture_scale',settings.get('picture_scale',100))
-        if isinstance(scale,bool) or not isinstance(scale,int) or not 100<=scale<=200:raise RuntimeError('Invalid picture scale.')
-        if scale!=100:
-            sw=max(ow,round(ow*scale/200)*2);sh=max(oh,round(oh*scale/200)*2)
-            graph=graph.replace('[picture]',f',scale={sw}:{sh},crop={ow}:{oh}[picture]')
+        pan_y=float(shot.get('picture_pan_y') or 0.0)
+        pan_x=float(shot.get('picture_pan_x') or 0.0)
+        if isinstance(scale,bool) or not isinstance(scale,int) or not 50<=scale<=250:raise RuntimeError('Invalid picture scale.')
+        if scale!=100 or abs(pan_y)>0.01 or abs(pan_x)>0.01:
+            sw=max(2,(round(ow*scale/100)//2)*2);sh=max(2,(round(oh*scale/100)//2)*2)
+            dx=int(round(ow*(pan_x*0.0045)));dy=int(round(oh*(pan_y*0.0045)))
+            left=int(round((ow-sw)/2.0+dx));top=int(round((oh-sh)/2.0+dy))
+            cx=max(0,-left);cy=max(0,-top);px=max(0,left);py=max(0,top)
+            cw_crop=max(2,min(sw-cx,ow-px));ch_crop=max(2,min(sh-cy,oh-py))
+            cw_crop=(cw_crop//2)*2 or 2;ch_crop=(ch_crop//2)*2 or 2
+            graph=graph.replace('[picture]',f',scale={sw}:{sh},crop={cw_crop}:{ch_crop}:{cx}:{cy},pad={ow}:{oh}:{px}:{py}:black[picture]')
         if settings.get('enhance_picture') is True:
             # Fixed, mild processing only: no generated detail, timing, crop or audio changes.
             graph=graph.replace('[picture]',',hqdn3d=1:1:0:0,unsharp=5:5:0.35:5:5:0[picture]')
+        # Per-shot colour filter (footage-only scope): grade after scale/crop/enhance,
+        # before the BT.709 tag. `apply_to_overlays` full-composition grading is
+        # handled at the composition layer, not per segment.
+        shot_filter = resolve_scene_filter(shot, settings)
+        if shot_filter:
+            cf_expr = ffmpeg_lut_filter_expr(shot_filter, tag=f'shot{shot.get("shot",0)}')
+            if cf_expr:
+                graph=graph.replace('[picture]',',' + cf_expr + ',format=yuv420p[picture]')
         graph=graph.replace('[picture]',',setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709[picture]')
         cmd+=['-filter_complex_threads','1','-filter_complex',graph,'-map','[picture]','-an','-frames:v',str(frames),'-threads',str(self.threads)]+self.encoder+['-pix_fmt','yuv420p','-video_track_timescale','90000','-progress','pipe:1','-nostats',str(segment)]
         return cmd

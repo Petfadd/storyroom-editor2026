@@ -45,7 +45,12 @@ def audio_levels(project):
         if isinstance(value, bool) or not isinstance(value, int):
             return 100
         return max(0, min(150, value))
-    return {'narration_percent': read('narration_percent'), 'clip_percent': read('clip_percent')}
+    return {
+        'narration_percent': read('narration_percent'),
+        'clip_percent': read('clip_percent'),
+        'noise_reduction': bool(saved.get('noise_reduction', False)),
+        'normalize_loudness': bool(saved.get('normalize_loudness', False)),
+    }
 
 
 def build_audio(root, project, plan, destination, progress=lambda *a:None, strict_handoffs=False, music=False, compact_preview=False):
@@ -77,13 +82,16 @@ def _light_run(cmd):
     """Run ffmpeg on one core at low priority, so the editor and the PC stay smooth.
 
     Returns stderr (the loudness summary is printed there)."""
-    import os, sys
+    import shutil, sys
     kwargs={}
+    run_cmd=list(cmd)
     if sys.platform=='win32':
         kwargs['creationflags']=getattr(subprocess,'BELOW_NORMAL_PRIORITY_CLASS',0x4000)|getattr(subprocess,'CREATE_NO_WINDOW',0)
-    elif hasattr(os,'nice'):
-        kwargs['preexec_fn']=lambda:os.nice(10)
-    result=subprocess.run(cmd,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True,timeout=timebudget.seconds(),**kwargs)
+    else:
+        nice_bin=shutil.which('nice')
+        if nice_bin:
+            run_cmd=[nice_bin,'-n','10',*run_cmd]
+    result=subprocess.run(run_cmd,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True,timeout=timebudget.seconds(),**kwargs)
     if result.returncode:raise ValueError('Audio preparation failed: '+result.stderr[-1000:])
     return result.stderr
 
@@ -243,16 +251,22 @@ def _build_preview_audio(root, project, plan, destination, progress, final=False
             # Lossless out: the level as one gain on the speech, then the ducked bed
             # (silent through every bite) mixed under it, exactly as before.
             out=work/'result.wav';chain=[]
+            if levels_config.get('noise_reduction'):
+                chain.append('highpass=f=75,afftdn=nf=-25')
+            if levels_config.get('normalize_loudness'):
+                chain.append('dynaudnorm=f=150:g=11:p=0.90')
             if abs(speech_gain-1.0)>1e-9:
                 chain.append(f'volume={speech_gain:.6f}'+(',alimiter=limit=0.891251:level=0:latency=1' if speech_gain>1.0 else ''))
+            elif levels_config.get('normalize_loudness'):
+                chain.append('alimiter=limit=0.891251:level=0:latency=1')
             if music:
                 from documentary_music import build_bed, music_path
                 bed=work/'music-bed.wav'
                 music_result=build_bed(project,music_path(root),bed,timeline['duration_s'],timeline['segments'])
-                pre=(chain[0]+',') if chain else ''
+                pre=(','.join(chain)+',') if chain else ''
                 _light_run([ff,'-hide_banner','-loglevel','error','-y','-i',str(speech),'-i',str(bed),'-filter_complex',f'[0:a]{pre}anull[s];[s][1:a]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.891251:level=0:latency=1','-ar','48000','-c:a','pcm_s16le',str(out)])
             elif chain:
-                _light_run([ff,'-hide_banner','-loglevel','error','-y','-i',str(speech),'-af',chain[0],'-c:a','pcm_s16le',str(out)])
+                _light_run([ff,'-hide_banner','-loglevel','error','-y','-i',str(speech),'-af',','.join(chain),'-c:a','pcm_s16le',str(out)])
             else:
                 out=speech
             duration=_wav_frames(out)/RATE

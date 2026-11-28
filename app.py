@@ -61,9 +61,13 @@ def _host_only(value):
  value=(value or '').strip().lower()
  if value.startswith('['):return value[1:value.find(']')] if ']' in value else value
  return value.rsplit(':',1)[0] if value.count(':')==1 else value
+def _extra_host_allowed(name):
+ if not name:return False
+ if '*' in _EXTRA_HOSTS or name in _EXTRA_HOSTS:return True
+ return any(h.startswith('*.') and (name==h[2:] or name.endswith('.'+h[2:])) for h in _EXTRA_HOSTS)
 def _allowed_host(host):
  name=_host_only(host)
- if name in _LOCAL_NAMES or name in _EXTRA_HOSTS:return True
+ if name in _LOCAL_NAMES or _extra_host_allowed(name):return True
  try:_ip.ip_address(name);return True          # reached by IP on the local network
  except ValueError:return False
 @app.before_request
@@ -74,7 +78,8 @@ def _guard_requests():
   origin=request.headers.get('Origin') or ''
   if origin and origin!='null':
    from urllib.parse import urlparse
-   if urlparse(origin).netloc.lower()!=request.host.lower():
+   origin_netloc=urlparse(origin).netloc.lower()
+   if origin_netloc!=request.host.lower() and not _extra_host_allowed(_host_only(origin_netloc)):
     return jsonify({'error':'Refused: this request came from another website.'}),403
   elif origin=='null':
    return jsonify({'error':'Refused: this request came from another website.'}),403
@@ -239,6 +244,12 @@ def load(pid):
  # CRLF text, which no field reader can parse. Repair it on read so an existing
  # project is not stranded; the wording, order and timings are untouched.
  p=json.loads((folder(pid)/'project.json').read_text())
+ p.setdefault('brief','')
+ p.setdefault('people',[])
+ p.setdefault('scenes',[])
+ p.setdefault('assets',[])
+ if p.get('profile')=='documentary' and not p.get('edit_mode'):
+  p['edit_mode']='documentary'
  script=p.get('production_script') or {}
  if '\r' in (script.get('text') or ''):
   script['text']=script['text'].replace('\r\n','\n').replace('\r','\n')
@@ -277,6 +288,10 @@ def _editor_input_signature(p):
  payload=json.dumps([script,srt,voice.get('path'),voice.get('revision'),assets,people],sort_keys=True,default=str)
  return hashlib.sha256(payload.encode('utf-8')).hexdigest()
 
+_UNDO_STACKS: dict[str, list[dict]] = {}
+_REDO_STACKS: dict[str, list[dict]] = {}
+_HISTORY_APPLYING: set[str] = set()
+
 def save(p):
  from approval import ensure_automatic_policy
  ensure_automatic_policy(p)
@@ -287,8 +302,22 @@ def save(p):
  by_id={a['id']:a for a in p['assets']}
  for scene in p['scenes']:
   asset=by_id.get(scene.get('asset_id'));scene['source_label']=asset['source_label'] if asset else '';scene['source_role']='reserve' if asset and asset['reserve'] else 'primary' if asset else ''
- # Existing projects may lack a fingerprint. Compare the saved version once rather
- # than treating an ordinary edit as a new source import. Never substitute a shot.
+ # Push previous on-disk state onto fast in-memory Undo stack (unless inside undo/redo)
+ pid_s=p.get('id')
+ if pid_s and pid_s not in _HISTORY_APPLYING:
+  p_disk_path=folder(pid_s)/'project.json'
+  if p_disk_path.is_file():
+   try:
+    prev_disk=json.loads(p_disk_path.read_text())
+    prev_cmp={k:v for k,v in prev_disk.items() if k not in ('updated','_editor_input_signature')}
+    cur_cmp={k:v for k,v in p.items() if k not in ('updated','_editor_input_signature')}
+    if prev_cmp!=cur_cmp:
+     ustk=_UNDO_STACKS.setdefault(pid_s,[])
+     ustk.append(prev_disk)
+     if len(ustk)>35:del ustk[:-35]
+     _REDO_STACKS.pop(pid_s,None)
+   except Exception:
+    pass
  last=p.get('_editor_input_signature')
  if not last:
   try:last=_editor_input_signature(load(p['id']))
@@ -866,6 +895,7 @@ def public(p):
   except Exception as err:
    d['channel_cta_report']={'settings':cta_settings(p),'present':False,'windows':[],'error':str(err)}
  d['validation']=check(p);d['final_validation']=check(p,True)
+ d['history']={'can_undo':bool(_UNDO_STACKS.get(p['id'])),'can_redo':bool(_REDO_STACKS.get(p['id']))}
  # What each resolution would actually mean for this project's sources. Computed from
  # the recorded dimensions, so the export page never has to estimate a factor.
  d['export_plan']=export_plan(p)
@@ -941,10 +971,27 @@ def public(p):
  # What the next export will actually be, resolved once here so the studio never has to
  # guess and no two parts of the app can disagree about the size.
  width,height=output_size(p.get('format','landscape'),p.get('size'))
+ p['portrait_blur']=bool(p.get('portrait_blur',True))
+ d['portrait_blur']=p['portrait_blur']
  d['output']={'format':p.get('format','landscape'),'size':p.get('size'),'width':width,'height':height,
-              'label':str(width)+'×'+str(height),'aspect':ASPECTS.get(p.get('format','landscape'))}
+              'label':str(width)+'×'+str(height),'aspect':ASPECTS.get(p.get('format','landscape')),
+              'portrait_blur':p['portrait_blur']}
  d['picture_tools']={'upscaler':p.get('upscaler','auto'),'framing':p.get('framing','auto'),'quality':p.get('quality','standard'),
                      'quality_presets':QUALITY_PRESETS,'framing_modes':FRAMING_MODES,'upscalers':PICTURE_UPSCALERS}
+ d['global_color_filter']=p.get('global_color_filter')
+ try:
+  from color_filters import list_all_filters as _list_all_filters
+  d['color_filters']=_list_all_filters()
+ except Exception:
+  d['color_filters']=[]
+ try:
+  from sfx_library import list_all_sfx as _list_all_sfx, get_project_sfx_timeline as _get_sfx_timeline
+  _sfx=_list_all_sfx()
+  d['sfx_library']={'categories':_sfx.get('categories',[]),'total_count':_sfx.get('total_count',0)}
+  d['sfx_timeline']=_get_sfx_timeline(p)
+ except Exception:
+  d['sfx_library']={'categories':[],'total_count':0}
+  d['sfx_timeline']={'auto_overrides':{},'manual_clips':[]}
  return d
 
 @app.get('/')
@@ -987,46 +1034,370 @@ def save_cinematic_graphics_settings(pid):
 
 @app.get('/api/projects/<pid>/motion-graphics')
 def motion_graphics_get(pid):
- """Read-only motion graphics state: settings, catalogue, cached analysis."""
+ """Read-only motion graphics state: settings, catalogue, SFX & photo choices, cached analysis."""
  import motion_graphics as mg
- p=snapshot(pid);settings=mg.settings(p)
+ p=snapshot(pid);root=folder(pid);settings=mg.settings(p)
  analysis=None
- cache_path=folder(pid)/'reviews'/'motion_graphics_analysis.json'
+ cache_path=root/'reviews'/'motion_graphics_analysis.json'
  if cache_path.is_file():
   try:analysis=json.loads(cache_path.read_text(encoding='utf-8'))
   except (OSError,ValueError):analysis=None
  if analysis and analysis.get('signature')!=mg.signature(p):
   analysis=None;settings['suggestions']=[]
- return jsonify({'version':mg.VERSION,'settings':settings,'catalogue':mg.catalogue(p),
+ return jsonify({'version':mg.VERSION,'settings':settings,'catalogue':mg.catalogue(p,root),
                  'analysis':analysis,'signature':mg.signature(p)})
+
+
+def _refresh_sequence_styling_only(seq: dict, project: dict, root: Path, fps: int = 24) -> None:
+ """Rebuild `kit_item` visual styling ONLY, leaving timing, placement, keyframes, and SFX untouched."""
+ import kit_bridge as KB
+ import motion_immersive as MI
+ orig_start=seq.get('start_s');orig_end=seq.get('end_s')
+ orig_cut=seq.get('cut');orig_cut_fade=seq.get('cut_fade')
+ orig_sfx=copy.deepcopy(seq.get('sfx_events')) if 'sfx_events' in seq else None
+ it=KB.sequence_to_kit_item(seq,project,root,fps=fps)
+ if orig_cut:it['cut']=int(orig_cut)
+ if orig_cut_fade:it['cut_fade']=True
+ if orig_start is not None:it['start']=float(orig_start);seq['start_s']=orig_start
+ if orig_end is not None:it['end']=float(orig_end);seq['end_s']=orig_end
+ seq['kit_item']=it
+ seq['style']=it.get('style') or {}
+ imm_res=MI.resolve_immersive_state(seq,index=int(seq.get('_seq_index') or 0))
+ seq['immersive_resolved']=imm_res
+ seq['supports_media_box']=bool(imm_res['supports_media_box'])
+ seq['supports_left_right']=bool(imm_res['supports_left_right'])
+ if orig_sfx is not None:seq['sfx_events']=orig_sfx
+
+
+def _resync_motion_graphics_locked(project: dict, root: Path, plan: dict | None = None, save_if_changed: bool = True) -> dict:
+ """Dynamically re-sync motion graphics & SFX when SRT, soundbites, or storyboard timing change."""
+ try:
+  import kit_bridge as KB
+  res=KB.resync_project_motion_graphics(project,root,plan=plan,fps=24)
+  if res.get('updated') and save_if_changed:
+   save(project)
+  return res
+ except Exception:
+  app.logger.exception('Motion graphics dynamic re-sync failed')
+  return {'updated':False,'affected_ids':[],'count':0}
 
 
 @app.patch('/api/projects/<pid>/motion-graphics')
 @project_io_lock
 def motion_graphics_patch(pid):
- """Save motion graphics settings (enable, mode, design, sequences)."""
+ """Save motion graphics settings (enable, mode, placement, frequency, SFX, design, sequences)."""
  import motion_graphics as mg
- editable(pid);p=load(pid)
+ import kit_bridge as KB
+ import motion_adaptive as MA
+ editable(pid);p=load(pid);root=folder(pid)
  patch=request.get_json(silent=True) or {}
  try:values=mg.validate_patch(patch)
  except ValueError as error:raise BadRequest(str(error)) from error
+ prev_mg=copy.deepcopy(p.get('motion_graphics') or {})
+ prev_by_id={s['id']:json.dumps(s,sort_keys=True,default=str)
+             for k in ('sequences','suggestions') for s in (prev_mg.get(k) or []) if isinstance(s,dict) and s.get('id')}
  current=p.get('motion_graphics') or {}
+ if 'design' in values and isinstance(current.get('design'),dict):
+  merged_design=copy.deepcopy(current['design'])
+  for dk,dv in values['design'].items():
+   if dk=='adaptive' and isinstance(dv,dict) and isinstance(merged_design.get('adaptive'),dict):
+    merged_design['adaptive']={**merged_design['adaptive'],**dv}
+   else:
+    merged_design[dk]=dv
+  values['design']=merged_design
  current.update(values);p['motion_graphics']=mg.settings(p)
+ affected_ids=set()
+ if 'design' in values:
+  for lst_key in ('sequences','suggestions'):
+   seq_lst=p['motion_graphics'].get(lst_key) or []
+   if not seq_lst:continue
+   for s in seq_lst:
+    lk=s.get('look')
+    if isinstance(lk,dict) and lk.get('_auto_varied'):s['look']={}
+   MA.plan_documentary_adaptive_styles(seq_lst,p,root)
+   for s in seq_lst:
+    _refresh_sequence_styling_only(s,p,root,fps=24)
+ if 'sequences' in values or 'suggestions' in values:
+  for lst_key in ('sequences','suggestions'):
+   if lst_key in values and p['motion_graphics'].get(lst_key):
+    p['motion_graphics'][lst_key]=KB.refresh_sequence_handoffs(p['motion_graphics'][lst_key],p,root,fps=24)
+ for lst_key in ('sequences','suggestions'):
+  for s in (p['motion_graphics'].get(lst_key) or []):
+   sid=s.get('id')
+   if sid and prev_by_id.get(sid)!=json.dumps(s,sort_keys=True,default=str):
+    affected_ids.add(sid)
+ if affected_ids:
+  MA.invalidate_sequence_caches(root,affected_ids)
  save(p)
- return jsonify({'settings':p['motion_graphics'],'project':public(p),
-                 'signature':mg.signature(p)})
+ return jsonify({'settings':p['motion_graphics'],'catalogue':mg.catalogue(p,root),
+                 'affected_ids':sorted(affected_ids),'project':public(p),'signature':mg.signature(p)})
+
+
+@app.post('/api/projects/<pid>/motion-graphics/individual')
+@project_io_lock
+def motion_graphics_individual(pid):
+ """Scoped Individual MG Inspector API (Scene Blended / Pure Black, Left / Right media box, Text colour, Reset, Undo).
+
+ Updates ONLY the selected motion graphic, invalidates ONLY that sequence's preview/render cache,
+ preserves semantic status colours, and never alters timing, placement, or global settings.
+ """
+ import motion_graphics as mg
+ import motion_adaptive as MA
+ import motion_immersive as MI
+ editable(pid);p=load(pid);root=folder(pid)
+ p['motion_graphics']=mg.settings(p)
+ mg_state=p['motion_graphics']
+ data=request.get_json(silent=True) or {}
+ action=str(data.get('action') or 'update').strip().lower()
+ seq_id=str(data.get('id') or data.get('seq_id') or data.get('sequence_id') or '').strip()
+
+ all_seqs=(mg_state.get('sequences') or [])+(mg_state.get('suggestions') or [])
+ target_seq=next((s for s in all_seqs if s.get('id')==seq_id),None) if seq_id else None
+
+ affected_ids=set()
+ if action=='undo':
+  if not MA.pop_styling_undo(p):
+   raise BadRequest('No previous motion graphic edit to undo.')
+  mg_state=p['motion_graphics']
+  for lst_key in ('sequences','suggestions'):
+   for idx,s in enumerate(mg_state.get(lst_key) or []):
+    s['_seq_index']=idx
+    _refresh_sequence_styling_only(s,p,root,fps=24)
+    if s.get('id'):affected_ids.add(s['id'])
+ elif action=='reset':
+  if not target_seq:raise NotFound('Motion graphic sequence not found.')
+  MA.push_styling_undo(p,label=f'Reset {seq_id} to original design')
+  target_seq.pop('immersive',None)
+  target_seq.pop('look',None)
+  target_seq.pop('styling',None)
+  if isinstance(target_seq.get('kit_item'),dict):
+   target_seq['kit_item'].pop('look',None)
+   target_seq['kit_item'].pop('style',None)
+   target_seq['kit_item'].pop('_styling',None)
+  _refresh_sequence_styling_only(target_seq,p,root,fps=24)
+  affected_ids.add(seq_id)
+ elif action=='update':
+  if not target_seq:raise NotFound('Motion graphic sequence not found.')
+  MA.push_styling_undo(p,label=f'Edit {seq_id} immersive inspector')
+  imm=dict(target_seq.get('immersive') or {})
+  if 'background_treatment' in data:
+   bg=str(data.get('background_treatment') or '').strip().lower()
+   if bg in ('scene_blended','pure_black'):
+    imm['background_treatment']=bg
+   elif bg in ('','auto','default'):
+    imm.pop('background_treatment',None)
+   else:
+    raise BadRequest('background_treatment must be scene_blended, pure_black, or default.')
+  if 'background_blur' in data:
+   raw_blur=data.get('background_blur')
+   if raw_blur in (None,'','auto'):
+    imm.pop('background_blur',None)
+   else:
+    try:
+     bv=float(raw_blur)
+    except (TypeError,ValueError):
+     raise BadRequest('background_blur must be between 0 and 100.')
+    imm['background_blur']=max(0,min(100,int(round(bv))))
+    if imm.get('background_treatment') not in ('scene_blended','pure_black'):
+     imm['background_treatment']='scene_blended'
+  if 'background_opacity' in data:
+   raw_op=data.get('background_opacity')
+   if raw_op in (None,'','auto'):
+    imm.pop('background_opacity',None)
+   else:
+    try:
+     ov=float(raw_op)
+    except (TypeError,ValueError):
+     raise BadRequest('background_opacity must be between 0 and 100.')
+    imm['background_opacity']=max(0,min(100,int(round(ov))))
+    if imm.get('background_treatment') not in ('scene_blended','pure_black'):
+     imm['background_treatment']='scene_blended'
+  if 'show_media_box' in data:
+   smb=data.get('show_media_box')
+   if smb in (None,'','auto'):
+    imm.pop('show_media_box',None)
+   elif MI.supports_media_box_toggle(target_seq.get('template')):
+    imm['show_media_box']=bool(smb)
+   else:
+    raise BadRequest('This motion graphic category does not include a picture/video box in its original design.')
+  if 'media_position' in data or 'media_box_side' in data:
+   if not MI.supports_left_right_positioning(target_seq.get('template')):
+    raise BadRequest('This motion graphic category does not support Left/Right media positioning.')
+   pos=str(data.get('media_position') or data.get('media_box_side') or '').strip().lower()
+   if pos in ('left','right'):
+    imm['media_position']=pos
+   elif pos in ('','auto'):
+    imm.pop('media_position',None)
+   else:
+    raise BadRequest('media_position must be left or right.')
+  colors_payload=data.get('colors') if isinstance(data.get('colors'),dict) else {}
+  if 'text_color' in data and 'body_color' not in data:
+   data=dict(data);data['body_color']=data['text_color']
+  for role_key in ('heading_color','accent_color','body_color','secondary_color'):
+   if role_key in data or role_key in colors_payload:
+    raw_val=str((data.get(role_key) if role_key in data else colors_payload.get(role_key)) or '').strip()
+    if not raw_val or raw_val.lower() in ('auto','default'):
+     imm.pop(role_key,None)
+    else:
+     norm_col=MI.normalize_hex_color(raw_val)
+     if not norm_col:
+      raise BadRequest(f'Enter a valid #RRGGBB hex colour for {role_key}.')
+     imm[role_key]=norm_col
+  if 'text_color' in data:
+   raw_col=str(data.get('text_color') or '').strip()
+   if not raw_col or raw_col.lower() in ('auto','default'):
+    imm.pop('text_color',None)
+    if 'body_color' not in data and 'body_color' not in colors_payload:
+     imm.pop('body_color',None)
+   else:
+    norm_col=MI.normalize_hex_color(raw_col)
+    if not norm_col:
+     raise BadRequest('Enter a valid #RRGGBB hex colour.')
+    imm['body_color']=norm_col
+    imm.pop('text_color',None)
+  target_seq['immersive']=imm
+  _refresh_sequence_styling_only(target_seq,p,root,fps=24)
+  affected_ids.add(seq_id)
+ else:
+  raise BadRequest(f'Unknown individual action: {action}')
+
+ if affected_ids:
+  MA.invalidate_sequence_caches(root,affected_ids)
+  with _mg_frame_seq_lock:
+   for ck in [k for k in _mg_frame_seq_cache if k[0]==pid and k[1] in affected_ids]:
+    old_seq,_,_=_mg_frame_seq_cache.pop(ck,(None,None,None))
+    imm_b=getattr(old_seq,'_cached_immersive_bundle',None) if old_seq else None
+    if imm_b and len(imm_b)>3 and imm_b[3]:
+     try:imm_b[3].close()
+     except Exception:pass
+ p['motion_graphics']=mg.settings(p)
+ save(p)
+ updated_target=next((s for s in ((p['motion_graphics'].get('sequences') or [])+(p['motion_graphics'].get('suggestions') or [])) if s.get('id')==seq_id),None) if seq_id else None
+ return jsonify({'ok':True,'action':action,'sequence':updated_target,'affected_ids':sorted(affected_ids),
+                 'undo_available':bool(p['motion_graphics'].get('styling_undo_stack')),
+                 'settings':p['motion_graphics'],'project':public(p)})
+
+
+@app.post('/api/projects/<pid>/motion-graphics/styling')
+@project_io_lock
+def motion_graphics_styling(pid):
+ """Adaptive & Manual Cinematic Styling API (palettes, HEX roles, icons, textures, shuffle, lock, undo).
+
+ Changing colours, palettes, textures, or icons NEVER modifies narration timing, placement,
+ animation keyframes, or SFX synchronisation, and invalidates ONLY affected sequence caches.
+ """
+ import motion_graphics as mg
+ import motion_adaptive as MA
+ editable(pid);p=load(pid);root=folder(pid)
+ p['motion_graphics']=mg.settings(p)
+ mg_state=p['motion_graphics']
+ data=request.get_json(silent=True) or {}
+ action=str(data.get('action') or 'sequence_override').strip()
+ seq_id=str(data.get('id') or data.get('seq_id') or '').strip()
+ apply_scope=str(data.get('apply_scope') or 'one').strip()
+
+ all_seqs=(mg_state.get('sequences') or [])+(mg_state.get('suggestions') or [])
+ target_seq=next((s for s in all_seqs if s.get('id')==seq_id),None) if seq_id else None
+
+ if action=='suitable_palettes':
+  if not target_seq:raise NotFound('Sequence not found.')
+  return jsonify({'id':seq_id,'palettes':MA.suitable_palettes_for_sequence(target_seq,p,root),
+                  'styling':target_seq.get('styling') or {}})
+
+ prev_styles={s['id']:json.dumps(s.get('styling') or {},sort_keys=True,default=str) for s in all_seqs if s.get('id')}
+ affected_ids=set()
+
+ if action=='undo':
+  if not MA.pop_styling_undo(p):
+   raise BadRequest('No previous styling change to undo.')
+  mg_state=p['motion_graphics']
+  for lst_key in ('sequences','suggestions'):
+   for s in (mg_state.get(lst_key) or []):
+    _refresh_sequence_styling_only(s,p,root,fps=24)
+    sid=s.get('id')
+    if sid and prev_styles.get(sid)!=json.dumps(s.get('styling') or {},sort_keys=True,default=str):
+     affected_ids.add(sid)
+ elif action=='sequence_override':
+  patch_obj=data.get('patch') if isinstance(data.get('patch'),dict) else data
+  targets=all_seqs if apply_scope=='all' else ([target_seq] if target_seq else [])
+  if not targets:raise NotFound('Target sequence not found.')
+  MA.push_styling_undo(p,label=f'Manual styling ({apply_scope})')
+  for s in targets:
+   if apply_scope=='all' and s.get('id')!=seq_id and (s.get('styling') or {}).get('locked'):
+    continue
+   MA.apply_manual_styling_override(s,patch_obj,project=p,root=root)
+   _refresh_sequence_styling_only(s,p,root,fps=24)
+   if s.get('id'):affected_ids.add(s['id'])
+ elif action=='shuffle':
+  step=int(data.get('step') or 1)
+  targets=all_seqs if apply_scope=='all' else ([target_seq] if target_seq else [])
+  if not targets:raise NotFound('Target sequence not found.')
+  MA.push_styling_undo(p,label=f'Shuffle palette ({apply_scope})')
+  for idx,s in enumerate(targets):
+   if apply_scope=='all' and (s.get('styling') or {}).get('locked'):
+    continue
+   MA.shuffle_sequence_palette(s,p,root,step=step+idx)
+   _refresh_sequence_styling_only(s,p,root,fps=24)
+   if s.get('id'):affected_ids.add(s['id'])
+ elif action=='episode_settings':
+  MA.push_styling_undo(p,label='Episode adaptive styling settings')
+  design_cfg=mg_state.setdefault('design',copy.deepcopy(mg.DEFAULTS['design']))
+  adaptive_cfg=design_cfg.setdefault('adaptive',copy.deepcopy(MA.ADAPTIVE_DEFAULTS))
+  if isinstance(data.get('adaptive'),dict):
+   for ak,av in data['adaptive'].items():
+    if ak in MA.ADAPTIVE_DEFAULTS:adaptive_cfg[ak]=av
+  if 'episode_theme' in data:
+   design_cfg['episode_theme']=str(data['episode_theme'])
+  for lst_key in ('sequences','suggestions'):
+   seq_lst=mg_state.get(lst_key) or []
+   if not seq_lst:continue
+   MA.plan_documentary_adaptive_styles(seq_lst,p,root,force_unlocked=True)
+   for s in seq_lst:
+    _refresh_sequence_styling_only(s,p,root,fps=24)
+    sid=s.get('id')
+    if sid and prev_styles.get(sid)!=json.dumps(s.get('styling') or {},sort_keys=True,default=str):
+     affected_ids.add(sid)
+ elif action=='reset_auto':
+  MA.push_styling_undo(p,label=f'Reset to intelligent auto ({apply_scope})')
+  if apply_scope=='all':
+   design_cfg=mg_state.setdefault('design',copy.deepcopy(mg.DEFAULTS['design']))
+   design_cfg['episode_theme']='classic'
+   design_cfg['custom_colors']=False
+   design_cfg['adaptive']=copy.deepcopy(MA.ADAPTIVE_DEFAULTS)
+   for lst_key in ('sequences','suggestions'):
+    seq_lst=mg_state.get(lst_key) or []
+    for s in seq_lst:MA.reset_sequence_styling_to_auto(s)
+    if seq_lst:MA.plan_documentary_adaptive_styles(seq_lst,p,root,force_unlocked=True)
+    for s in seq_lst:
+     _refresh_sequence_styling_only(s,p,root,fps=24)
+     if s.get('id'):affected_ids.add(s['id'])
+  else:
+   if not target_seq:raise NotFound('Sequence not found.')
+   MA.reset_sequence_styling_to_auto(target_seq)
+   for lst_key in ('sequences','suggestions'):
+    seq_lst=mg_state.get(lst_key) or []
+    if any(s.get('id')==seq_id for s in seq_lst):
+     MA.plan_documentary_adaptive_styles(seq_lst,p,root,force_unlocked=False)
+   _refresh_sequence_styling_only(target_seq,p,root,fps=24)
+   affected_ids.add(seq_id)
+ else:
+  raise BadRequest(f'Unknown styling action: {action}')
+
+ if affected_ids:
+  MA.invalidate_sequence_caches(root,affected_ids)
+ p['motion_graphics']=mg.settings(p)
+ save(p)
+ updated_target=next((s for s in ((p['motion_graphics'].get('sequences') or [])+(p['motion_graphics'].get('suggestions') or [])) if s.get('id')==seq_id),None) if seq_id else None
+ return jsonify({'ok':True,'action':action,'sequence':updated_target,'affected_ids':sorted(affected_ids),
+                 'settings':p['motion_graphics'],'catalogue':mg.catalogue(p,root),'project':public(p)})
 
 
 @app.post('/api/projects/<pid>/motion-graphics/analyse')
 @project_io_lock
 def motion_graphics_analyse(pid):
- """Analyse the production script and SRT; return ranked placement suggestions.
-
- This is the engine's context-aware placement pass. It never modifies narration,
- footage or SRT; it reads them and proposes.
- """
+ """Analyse script, SRT, audio, People, and storyboard; return verified recommendations."""
  import motion_graphics as mg
- editable(pid);p=load(pid)
+ editable(pid);p=load(pid);root=folder(pid)
  script_text=(p.get('production_script') or {}).get('text','')
  srt_blocks=(p.get('srt') or {}).get('blocks') or []
  from documentary import build_timeline,load_plan
@@ -1034,83 +1405,192 @@ def motion_graphics_analyse(pid):
   raise BadRequest('Upload narration audio and SRT before analysing.')
  if not script_text.strip():raise BadRequest('Upload the production script before analysing.')
  if not p.get('scenes') or p.get('timeline_needs_rebuild'):raise BadRequest('Build the current storyboard before analysing so soundbite offsets are known.')
- try:clock=build_timeline(p,load_plan(folder(pid)))
+ try:clock=build_timeline(p,load_plan(root))
  except ValueError as exc:raise BadRequest(str(exc)) from exc
  windows=mg.project_narration_windows(p,clock)
- timeline=mg.analyse_script(script_text,windows) if windows else {'candidates':[],'excluded':[],'blocks_total':0,'narration_blocks':0}
- suggestions=mg.suggest_sequences(timeline,windows,clock['duration_s'])
- conf=mg.settings(p)
- suggestions=[s for s in suggestions if conf['categories'].get(s['template'],True)]
- limit={'selective':3,'balanced':5,'detailed':8}.get(conf.get('frequency'),3)
- for s in suggestions:s['placement']='full_screen' if conf.get('placement') in ('automatic','full_screen') else conf['placement']
- suggestions=sorted(suggestions,key=lambda s:s['start_s'])[:limit]
- approved={s['id'] for s in (p.get('motion_graphics') or {}).get('sequences',[])}
- suggestions=[s for s in suggestions if s['id'] not in approved]
+ timeline=mg.analyse_script(script_text,windows,project=p) if windows else {'candidates':[],'excluded':[],'blocks_total':0,'narration_blocks':0}
+ suggestions=mg.suggest_sequences(timeline,windows,clock['duration_s'],project=p,root=root)
+ approved_ids={s['id'] for s in (p.get('motion_graphics') or {}).get('sequences',[])}
+ approved_spans=[(float(s['start_s']),float(s['end_s'])) for s in (p.get('motion_graphics') or {}).get('sequences',[])]
+ suggestions=[s for s in suggestions if s['id'] not in approved_ids and not any(s['start_s']<b and s['end_s']>a for a,b in approved_spans)]
  analysis={'signature':mg.signature(p),'generated':time.time(),
            'summary':{'narration_blocks':len(srt_blocks),'windows':len(windows),
                       'candidates':len(timeline['candidates']),'excluded':len(timeline['excluded']),
                       'recommended':len(suggestions)},
            'candidates':timeline['candidates'],'excluded':timeline['excluded'],
            'qc_failures':timeline.get('_qc_failures',[]),'suggestions':suggestions}
- cache_dir=folder(pid)/'reviews';cache_dir.mkdir(parents=True,exist_ok=True)
+ cache_dir=root/'reviews';cache_dir.mkdir(parents=True,exist_ok=True)
  (cache_dir/'motion_graphics_analysis.json').write_text(json.dumps(analysis,ensure_ascii=False),encoding='utf-8')
- # Store suggestions so the user can accept them without re-analysing.
  current=p.get('motion_graphics') or {}
  current['suggestions']=suggestions;p['motion_graphics']=mg.settings(p);save(p)
- return jsonify({'analysis':analysis,'suggestions':suggestions,'signature':mg.signature(p)})
+ return jsonify({'analysis':analysis,'suggestions':suggestions,'settings':p['motion_graphics'],
+                 'catalogue':mg.catalogue(p,root),'signature':mg.signature(p)})
+
+
+@app.post('/api/projects/<pid>/motion-graphics/regenerate')
+@project_io_lock
+def motion_graphics_regenerate(pid):
+ """Regenerate a single sequence's content, timings, verified assets, and SFX."""
+ import motion_graphics as mg
+ editable(pid);p=load(pid);root=folder(pid)
+ data=request.get_json(silent=True) or {}
+ seq_id=str(data.get('id') or '')
+ res=mg.regenerate_sequence(p,seq_id,root=root,
+                            override_template=data.get('template'),
+                            override_placement=data.get('placement'))
+ if not res:raise NotFound('Sequence not found.')
+ save(p)
+ return jsonify({'sequence':res['sequence'],'settings':p['motion_graphics'],
+                 'catalogue':mg.catalogue(p,root),'project':public(p)})
+
+
+@app.post('/api/projects/<pid>/motion-graphics/export-plan')
+@project_io_lock
+def motion_graphics_export_plan(pid):
+ """Export storyroom-kit plan.json, placements.csv, and timeline.edl for this project."""
+ import kit_bridge as KB
+ editable(pid);p=load(pid);root=folder(pid)
+ bundle=KB.export_project_kit_bundle(p,root,fps=24)
+ return jsonify({'ok':True,'plan_path':bundle['plan_path'],'csv_path':bundle['csv_path'],
+                 'edl_path':bundle['edl_path'],'graphics_count':len(bundle['plan']['graphics'])})
+
+
+@app.get('/api/motion-graphics/sfx/<path:filename>')
+def motion_graphics_sfx_sample(filename):
+ """Stream a standalone WAV sample from storyroom-kit sfxlib or data/cinematic_sfx/."""
+ import motion_sfx
+ path=motion_sfx.valid_sfx_file(filename)
+ if path is None or not path.is_file():
+  raise NotFound('SFX sample not found.')
+ return send_file(path,mimetype='audio/wav',conditional=True)
 
 
 _mg_preview_lock=threading.Lock()
 _mg_preview_jobs=set()
-_mg_render_lock=threading.Lock()
+_mg_cancel_events={}
+_mg_render_sem=threading.Semaphore(2)
+
+_mg_frame_seq_cache = {}
+_mg_frame_seq_lock = threading.Lock()
+
+
+@app.get('/api/projects/<pid>/motion-graphics/frame')
+def motion_graphics_frame(pid):
+ """Instant single-frame JPEG render (~15ms) so clicking or scrubbing a Motion Graphic never waits on full MP4 encode."""
+ import io as _io
+ import motion_graphics as mg
+ import motion_render as mr
+ p=snapshot(pid);root=folder(pid)
+ seq_id=str(request.args.get('id') or '').strip()
+ local_t=max(0.0,float(request.args.get('t') or 0.0))
+ seqs=((p.get('motion_graphics') or {}).get('suggestions') or [])+((p.get('motion_graphics') or {}).get('sequences') or [])
+ seq=next((s for s in seqs if s.get('id')==seq_id),None)
+ if not seq:raise NotFound('Sequence not found.')
+ is_portrait=(p.get('format')=='portrait')
+ width,height=(270,480) if is_portrait else (480,270)
+ cache_key=(pid,seq_id,p.get('updated'),json.dumps({'imm':seq.get('immersive'),'d':seq.get('design'),
+                                                     'fmt':p.get('format'),'blur':bool(p.get('portrait_blur',True)),
+                                                     's':seq.get('start_s'),'e':seq.get('end_s')},sort_keys=True,default=str))
+ with _mg_frame_seq_lock:
+  entry=_mg_frame_seq_cache.get(cache_key)
+  if entry is None:
+   if len(_mg_frame_seq_cache)>=24:
+    oldest_k=next(iter(_mg_frame_seq_cache))
+    old_seq,_,_=_mg_frame_seq_cache.pop(oldest_k)
+    imm_b=getattr(old_seq,'_cached_immersive_bundle',None)
+    if imm_b and len(imm_b)>3 and imm_b[3]:
+     try:imm_b[3].close()
+     except Exception:pass
+   settings=mg.settings(p)
+   design={**settings['design'],**(seq.get('design') or {}),
+           'offset_x':seq.get('offset_x',0.0),'offset_y':seq.get('offset_y',0.0),
+           'box_scale':seq.get('scale',1.0)}
+   built=mr.build_spec_sequence(seq,p,root,fps=24)
+   entry=(built,design,threading.Lock())
+   _mg_frame_seq_cache[cache_key]=entry
+ built_seq,built_design,seq_lock=entry
+ dur=max(0.2,float(seq.get('end_s',4.0))-float(seq.get('start_s',0.0)))
+ clamped_t=min(max(0.0,local_t),max(0.0,dur-0.02))
+ with seq_lock:
+  if is_portrait and hasattr(mr,'_frame_portrait_stage'):
+   rgba=mr._frame_portrait_stage(built_seq,clamped_t,width,height,built_design,p)
+  else:
+   rgba=mr.render_frame(built_seq,clamped_t,width,height,built_design)
+   if rgba.mode=='RGBA' and built_seq.meta.get('transparent'):
+    from PIL import Image as _PILImage
+    bg=_PILImage.new('RGBA',(width,height),(14,17,23,255))
+    rgba=_PILImage.alpha_composite(bg,rgba)
+ rgb=rgba.convert('RGB')
+ buf=_io.BytesIO()
+ rgb.save(buf,format='JPEG',quality=85,optimize=False)
+ buf.seek(0)
+ resp=send_file(buf,mimetype='image/jpeg')
+ resp.headers['Cache-Control']='private, max-age=30'
+ return resp
+
 
 @app.post('/api/projects/<pid>/motion-graphics/preview')
 def motion_graphics_preview(pid):
- """Render a lightweight preview MP4 of one sequence for the editor UI.
-
- Runs in a background thread so the editor never blocks. Returns a status
- object the UI can poll.
- """
+ """Render a fast proxy preview MP4/WebM (with synced SFX audio) in a cancellable worker."""
  import motion_graphics as mg
  import motion_render as mr
- p=snapshot(pid);data=request.get_json(silent=True) or {}
- seq_id=data.get('id') or ''
- seqs=(p.get('motion_graphics') or {}).get('suggestions') or []
- seqs=seqs+((p.get('motion_graphics') or {}).get('sequences') or [])
+ p=snapshot(pid);root=folder(pid);data=request.get_json(silent=True) or {}
+ seq_id=str(data.get('id') or '')
+ for_monitor=bool(data.get('for_monitor'))
+ seqs=((p.get('motion_graphics') or {}).get('suggestions') or [])+((p.get('motion_graphics') or {}).get('sequences') or [])
  seq=next((s for s in seqs if s.get('id')==seq_id),None)
  if not seq:raise NotFound('Sequence not found.')
  settings=mg.settings(p)
- design={**settings['design'],**(seq.get('design') or {})}
- # Lightweight preview: 640-wide, 15 fps.
+ design={**settings['design'],**(seq.get('design') or {}),
+         'offset_x':seq.get('offset_x',0.0),'offset_y':seq.get('offset_y',0.0),
+         'box_scale':seq.get('scale',1.0)}
  from fractions import Fraction
- width=1920;height=1080
- fps=Fraction(30,1)
- out_dir=folder(pid)/'.cache'/'motion-graphics-previews';out_dir.mkdir(parents=True,exist_ok=True)
- 
- import motion_templates as mt
- sequence=mr.build_spec_sequence(seq,p,folder(pid))
- current_sig=mr.sequence_signature(sequence,design,fps,width,height)
- ext='webm' if seq['template']=='smart_label' else 'mp4'
+ is_portrait=(not for_monitor and p.get('format')=='portrait')
+ width,height=((854,480) if for_monitor else ((360,640) if is_portrait else (640,360)))
+ fps=Fraction(15 if for_monitor else 12,1)
+ out_dir=root/'.cache'/'motion-graphics-previews';out_dir.mkdir(parents=True,exist_ok=True)
+ sequence=mr.build_spec_sequence(seq,p,root)
+ sfx_tag=json.dumps({'g':settings.get('sfx'),'e':seq.get('sfx_enabled',True),
+                     'db':seq.get('sfx_gain_db',0.0),'ev':seq.get('sfx_events')},sort_keys=True,default=str)
+ fmt_tag=('|mon' if for_monitor else f"|fmt={p.get('format','landscape')}:blur={int(bool(p.get('portrait_blur',True)))}")
+ current_sig=mr.sequence_signature(sequence,design,fps,width,height,sfx_tag=sfx_tag+fmt_tag)
+ is_alpha_webm=bool(for_monitor and sequence.meta.get('transparent'))
+ ext='webm' if is_alpha_webm else 'mp4'
  out_path=out_dir/f'{seq_id}-{current_sig}.{ext}'
  sig_path=out_path.with_suffix('.sig')
  stream_id=out_path.stem
  if out_path.is_file() and sig_path.is_file() and sig_path.read_text(encoding='utf-8')==current_sig:
   return jsonify({'url':f'/api/projects/{pid}/motion-graphics/preview/{stream_id}/stream','ready':True})
+ cancel_key=(pid,seq_id,bool(for_monitor))
+ cancel_ev=threading.Event()
  def _render():
   try:
-   temp=out_path.with_suffix('.tmp.'+ext)
-   with _mg_render_lock:
-    mr.preview_video(sequence,design,fps,width,height,temp)
-   temp.replace(out_path)
-   sig_path.write_text(current_sig,encoding='utf-8')
+   with _mg_render_sem:
+    if cancel_ev.is_set():return
+    temp=out_path.with_suffix('.tmp.'+ext)
+    mr.preview_video(sequence,design,fps,width,height,temp,
+                     seq_spec=seq,global_sfx=settings.get('sfx'),cancel_event=cancel_ev,
+                     project=p,root=root,for_monitor=for_monitor)
+    temp.replace(out_path)
+    sig_path.write_text(current_sig,encoding='utf-8')
   except Exception as exc:
-   sig_path.write_text('error:'+str(exc)[:200],encoding='utf-8')
+   if not cancel_ev.is_set() and sig_path.parent.is_dir():
+    try:sig_path.write_text('error:'+str(exc)[:200],encoding='utf-8')
+    except OSError:pass
   finally:
-   with _mg_preview_lock: _mg_preview_jobs.discard(str(out_path))
+   with _mg_preview_lock:
+    _mg_preview_jobs.discard(str(out_path))
+    if _mg_cancel_events.get(cancel_key) is cancel_ev:
+     _mg_cancel_events.pop(cancel_key,None)
  with _mg_preview_lock:
+  # Supersede any stale preview render for the same (project, sequence, monitor/studio) slot
+  prev_ev=_mg_cancel_events.get(cancel_key)
+  if prev_ev is not None and str(out_path) not in _mg_preview_jobs:
+   prev_ev.set()
   if str(out_path) not in _mg_preview_jobs:
    _mg_preview_jobs.add(str(out_path))
-   if sig_path.exists(): sig_path.unlink()
+   _mg_cancel_events[cancel_key]=cancel_ev
+   if sig_path.exists():sig_path.unlink()
    threading.Thread(target=_render,daemon=True,name='mg-preview-'+seq_id).start()
  return jsonify({'ready':False,'url':f'/api/projects/{pid}/motion-graphics/preview/{stream_id}/stream'})
 
@@ -1118,7 +1598,7 @@ def motion_graphics_preview(pid):
 @app.get('/api/projects/<pid>/motion-graphics/preview/<seq_id>/stream')
 def motion_graphics_preview_stream(pid,seq_id):
  root=folder(pid);path=root/'.cache'/'motion-graphics-previews'/f'{seq_id}.mp4'
- if not re.fullmatch(r'mg_[0-9a-f]{12}-[0-9a-f]{20}',seq_id):raise NotFound('Invalid preview ID.')
+ if not re.fullmatch(r'[A-Za-z0-9_-]{3,48}-[0-9a-f]{20}',seq_id):raise NotFound('Invalid preview ID.')
  if not path.is_file() and path.with_suffix('.webm').is_file():path=path.with_suffix('.webm')
  sig=path.with_suffix('.sig')
  if sig.is_file() and sig.read_text(encoding='utf-8').startswith('error:'):raise BadRequest(sig.read_text(encoding='utf-8'))
@@ -1162,20 +1642,24 @@ def suggest_transitions(pid):
 def _asset_kinds(p):return {a.get('id'):a.get('kind') for a in p.get('assets') or []}
 def _doc_cut_list(p):
  scenes=p.get('scenes') or [];cuts=transitions.documentary_cuts(scenes);lengths=transitions.shot_frames(scenes,cuts)
+ hook_map=transitions.detect_opening_hook_cuts(scenes)
  out=[]
  for n,c in enumerate(cuts):
   a,b=scenes[c],scenes[c+1]
+  tr_key=a.get('transition') or 'cut'
   out.append({'number':n+1,'scene_index':c,'scene_id':a['id'],'next_scene_id':b['id'],
-              'at_s':round(b['frame_in']/30,3),'transition':a.get('transition') or 'cut',
+              'at_s':round(b['frame_in']/30,3),'transition':tr_key,
               'frames':int(a.get('transition_handle_frames') or 0),'source':a.get('transition_source') or '',
               'locked':bool(a.get('transition_locked')),
+              'audio':a.get('transition_audio') or transitions.default_audio_for(tr_key,hook_map.get(c)),
+              'is_opening_hook':c in hook_map,'hook_role':hook_map.get(c,''),
               'into_speaker':transitions.scene_kind(b)=='sound_bite',
               'from':(a.get('plan_row') or {}).get('source_file') or '','to':(b.get('plan_row') or {}).get('source_file') or '',
               'shot_frames':lengths[c]})
  return out
 
 # ---- Per-slot camera (animated zoom/pan), locks and undo -------------------------
-_CINEMATIC_FIELDS=('camera','transition','transition_handle_frames','transition_source','transition_locked')
+_CINEMATIC_FIELDS=('camera','transition','transition_handle_frames','transition_source','transition_locked','transition_audio')
 CINEMATIC_UNDO_DEPTH=30
 
 def _cinematic_snapshot(p,scene_ids,label):
@@ -1246,7 +1730,21 @@ def set_documentary_transitions(pid):
    if key not in transitions.LIBRARY:raise BadRequest('Choose a transition from the library.')
    c=cut_for(d.get('scene_id'),d.get('into') is True)
    put(c,key,'manual',force=True)
+   if 'audio' in d and d['audio'] in transitions.AUDIO_PROFILES:scenes[c]['transition_audio']=d['audio']
+   elif 'transition_audio' not in scenes[c] or key=='cut':scenes[c]['transition_audio']=transitions.default_audio_for(key)
    if 'locked' in d:scenes[c]['transition_locked']=bool(d['locked'])
+  elif action=='audio':
+   c=cut_for(d.get('scene_id'),d.get('into') is True)
+   aud=str(d.get('audio') or 'clean')
+   if aud not in transitions.AUDIO_PROFILES:raise BadRequest('Choose a valid transition audio profile.')
+   scenes[c]['transition_audio']=aud
+  elif action=='regenerate_one':
+   c=cut_for(d.get('scene_id'),d.get('into') is True)
+   if scenes[c].get('transition_locked') and not include_locked:raise BadRequest('Unlock this cut before regenerating.')
+   style=d.get('style') or 'cinematic'
+   regen=transitions.regenerate_single_cut(scenes,c,style=style,duration=duration,current_key=scenes[c].get('transition') or 'cut',assets=_asset_kinds(p))
+   scenes[c]['transition']=regen['key'];scenes[c]['transition_handle_frames']=regen['frames']
+   scenes[c]['transition_audio']=regen['audio'];scenes[c]['transition_source']='auto'
   elif action=='lock':
    c=cut_for(d.get('scene_id'),d.get('into') is True)
    scenes[c]['transition_locked']=bool(d.get('locked',True))
@@ -1260,11 +1758,13 @@ def set_documentary_transitions(pid):
    if style not in transitions.AUTO_STYLES:raise BadRequest('Choose an Auto style: '+', '.join(transitions.AUTO_STYLES))
    # Story-led auto is deterministic; never reshuffle on successive clicks.
    seed=0 if style in ('truecrime','restrained','cinematic','dynamic') else (d.get('seed') if isinstance(d.get('seed'),int) else 0)
-   chosen=transitions.auto_documentary(scenes,style,duration,seed,assets=_asset_kinds(p))
-   for c,(key,frames) in chosen.items():
+   details=transitions.documentary_auto_details(scenes,style,duration,seed,assets=_asset_kinds(p))
+   for c,det in details.items():
     if scenes[c].get('transition_locked') and not include_locked:continue
     if scenes[c].get('transition_source') in ('manual','script'):continue
-    scenes[c]['transition']=key;scenes[c]['transition_handle_frames']=frames;scenes[c]['transition_source']='auto'
+    scenes[c]['transition']=det['key'];scenes[c]['transition_handle_frames']=det['frames']
+    scenes[c]['transition_audio']=det.get('audio') or transitions.default_audio_for(det['key'],det.get('moment'))
+    scenes[c]['transition_source']='auto'
    for scene in scenes:
     if scene['id'] in auto_camera and (not scene.get('camera') or (scene['camera'].get('origin')=='auto' and not scene['camera'].get('locked'))):
      scene['camera']=auto_camera[scene['id']]
@@ -1298,6 +1798,71 @@ def set_documentary_transitions(pid):
    if x['transition']!='cut':used[x['transition']]=used.get(x['transition'],0)+1
   return jsonify({'project':public(p),'cuts':listed,'summary':used,
                   'automatic_camera_count':sum(1 for x in auto_camera if any(z['id']==x and (z.get('camera') or {}).get('origin')=='auto' for z in scenes))})
+
+
+@app.post('/api/projects/<pid>/documentary-transitions/regenerate')
+def documentary_transitions_regenerate(pid):
+    """Regenerate a single cut's transition (story-led, respects locks)."""
+    with LOCKS[pid]:
+        editable(pid); p = load(pid); scenes = p.get('scenes') or []
+        if not scenes: return jsonify({'error': 'Build the Beat timeline first.'}), 400
+        d = request.get_json(silent=True) or {}
+        cut_index = d.get('cut_index')
+        key = d.get('key')
+        frames = d.get('frames')
+        audio = d.get('audio')
+        if cut_index is None: return jsonify({'error': 'Missing cut_index.'}), 400
+        cuts = transitions.documentary_cuts(scenes)
+        if cut_index not in cuts: return jsonify({'error': 'Not a real picture cut.'}), 400
+        if scenes[cut_index].get('transition_locked'):
+            return jsonify({'error': 'Unlock this cut before regenerating.'}), 400
+        lengths = transitions.shot_frames(scenes, cuts)
+        before, after = lengths[cut_index]
+        style = d.get('style') or 'cinematic'
+        duration = d.get('duration')
+        regen = transitions.regenerate_single_cut(scenes, cut_index, style=style, duration=duration,
+                                                  current_key=scenes[cut_index].get('transition') or 'cut',
+                                                  assets={a.get('id'): a.get('kind') for a in p.get('assets') or []})
+        scenes[cut_index]['transition'] = regen['key']
+        scenes[cut_index]['transition_handle_frames'] = regen['frames']
+        scenes[cut_index]['transition_audio'] = regen.get('audio') or transitions.default_audio_for(regen['key'])
+        scenes[cut_index]['transition_source'] = 'auto'
+        save(p)
+        return jsonify({'project': public(p), 'cut_index': cut_index,
+                        'transition': regen['key'], 'frames': regen['frames'],
+                        'audio': regen.get('audio'), 'reason': regen.get('reason')})
+
+
+@app.post('/api/projects/<pid>/documentary-transitions/auto')
+def documentary_transitions_auto(pid):
+    """Story-led automatic transitions across all cuts (respects locks)."""
+    with LOCKS[pid]:
+        editable(pid); p = load(pid); scenes = p.get('scenes') or []
+        if not scenes: return jsonify({'error': 'Build the Beat timeline first.'}), 400
+        d = request.get_json(silent=True) or {}
+        style = d.get('style') or 'cinematic'
+        if style not in transitions.AUTO_STYLES: return jsonify({'error': 'Invalid style.'}), 400
+        duration = d.get('duration')
+        seed = 0 if style in ('truecrime', 'restrained', 'cinematic', 'dynamic') else (d.get('seed') if isinstance(d.get('seed'), int) else 0)
+        assets = {a.get('id'): a.get('kind') for a in p.get('assets') or []}
+        details = transitions.documentary_auto_details(scenes, style, duration, seed, assets=assets)
+        cuts = transitions.documentary_cuts(scenes)
+        for c, det in details.items():
+            if scenes[c].get('transition_locked'): continue
+            if scenes[c].get('transition_source') in ('manual', 'script'): continue
+            scenes[c]['transition'] = det['key']
+            scenes[c]['transition_handle_frames'] = det['frames']
+            scenes[c]['transition_audio'] = det.get('audio') or transitions.default_audio_for(det['key'], det.get('moment'))
+            scenes[c]['transition_source'] = 'auto'
+        for scene in scenes:
+            pass  # camera auto handled separately if needed
+        p['documentary_transition_choice'] = {'auto': style, 'duration': duration, 'camera_auto': False}
+        save(p)
+        listed = _doc_cut_list(p)
+        used = {}
+        for x in listed:
+            if x['transition'] != 'cut': used[x['transition']] = used.get(x['transition'], 0) + 1
+        return jsonify({'project': public(p), 'cuts': listed, 'summary': used})
 
 
 @app.get('/api/captions')
@@ -1439,7 +2004,7 @@ def create():
  for name in ['inputs','inputs/semantic','sources','assets','renders','reviews']: (root/name).mkdir(parents=True,exist_ok=True)
  requested=d.get('picture_policy')
  if requested is not None and requested not in POLICIES:raise BadRequest('Choose a picture policy: '+', '.join(POLICIES))
- p={'id':pid,'schema_version':1,'edit_mode':mode,'picture_policy':requested or 'clips_only','transition_policy':'clean_cuts_only', 'repetition_policy':{'cooldown_slots':0 if mode=='documentary' else 6,'source_interval_overlap_forbidden_within_window':False if mode=='documentary' else True},'auto_assemble_uploads':True,'title':title,'profile':profile,'format':fmt,'size':requested_size,'brief':str(d.get('brief','')),'people':[],'assets':[],'scenes':[],'voiceover':None,'srt':None,'updated':time.time()}
+ p={'id':pid,'schema_version':1,'edit_mode':mode,'picture_policy':requested or 'clips_only','transition_policy':'clean_cuts_only', 'repetition_policy':{'cooldown_slots':0 if mode=='documentary' else 6,'source_interval_overlap_forbidden_within_window':False if mode=='documentary' else True},'auto_assemble_uploads':True,'title':title,'profile':profile,'format':fmt,'portrait_blur':bool(d.get('portrait_blur',True)),'size':requested_size,'brief':str(d.get('brief','')),'people':[],'assets':[],'scenes':[],'voiceover':None,'srt':None,'global_color_filter':None,'updated':time.time()}
  from approval import ensure_automatic_policy
  ensure_automatic_policy(p)
  write(root/'project.json',p);write(root/'catalog.json',{'slots':{}});return jsonify(public(p)),201
@@ -1787,6 +2352,11 @@ def update_project(pid):
     p['size']=d.get('size') or DEFAULT_SIZE[d['format']]
     if not valid_size(p['size']):raise BadRequest('Choose an export size: '+', '.join(SIZES)+', or a pixel size such as 1920x1080.')
     p['picture_rebuilt']=False
+  if 'portrait_blur' in d:
+   pb=bool(d['portrait_blur'])
+   if pb!=bool(p.get('portrait_blur',True)):
+    p['portrait_blur']=pb
+    p['picture_rebuilt']=False
   response_extra={}
   if 'transition_policy' in d:
    if d['transition_policy'] not in TRANSITION_POLICIES:raise BadRequest('Choose a transition policy: '+', '.join(TRANSITION_POLICIES))
@@ -1804,7 +2374,7 @@ def update_project(pid):
     response_extra={'dissolves_cleared':cleared}
   if 'picture_scale' in d:
    scale=d['picture_scale']
-   if isinstance(scale,bool) or not isinstance(scale,int) or not 100<=scale<=200:raise BadRequest('Picture scale must be a whole percentage from 100 to 200.')
+   if isinstance(scale,bool) or not isinstance(scale,int) or not 50<=scale<=250:raise BadRequest('Picture scale must be a whole percentage from 50 to 250.')
    if scale!=p.get('picture_scale',100):p['picture_scale']=scale;p['picture_rebuilt']=False
   if 'size' in d:
    if not isinstance(d['size'],str) or not valid_size(d['size']):raise BadRequest('Choose an export size: '+', '.join(SIZES)+', or a pixel size such as 1920x1080.')
@@ -2173,7 +2743,177 @@ def person_overlay_report(p):
   data['moments']=moments
  except Exception as e:
   data['moments']={};data.setdefault('notes',[]).append('Moments could not be listed: '+str(e)[:200])
+ try:
+  import name_label_engine as NLE
+  data['animated_labels']=NLE.plan_animated_name_labels(p,root)
+  data['name_label_settings']=NLE.default_label_settings(p)
+  data['name_label_catalogue']={
+   'designs':[{'key':k,'label':v[0],'detail':v[1]} for k,v in NLE.LABEL_DESIGNS.items()],
+   'animations':[{'key':k,'label':v[0],'detail':v[1]} for k,v in NLE.LABEL_ANIMATIONS.items()],
+   'positions':list(NLE.LABEL_POSITIONS),
+  }
+ except Exception:
+  data['animated_labels']=[];data['name_label_settings']={'enabled':True}
  return data
+
+@app.get('/api/projects/<pid>/name-labels')
+def get_animated_name_labels(pid):
+ import name_label_engine as NLE
+ with LOCKS[pid]:
+  p=load(pid);root=folder(pid)
+  if p.get('edit_mode')!='documentary':raise BadRequest('Documentary projects only.')
+  return jsonify({'labels':NLE.plan_animated_name_labels(p,root),
+                  'settings':NLE.default_label_settings(p),
+                  'catalogue':{'designs':[{'key':k,'label':v[0],'detail':v[1]} for k,v in NLE.LABEL_DESIGNS.items()],
+                               'animations':[{'key':k,'label':v[0],'detail':v[1]} for k,v in NLE.LABEL_ANIMATIONS.items()],
+                               'positions':list(NLE.LABEL_POSITIONS)}})
+
+@app.patch('/api/projects/<pid>/name-labels/settings')
+def patch_animated_name_label_settings(pid):
+ import name_label_engine as NLE
+ data=request.get_json(silent=True) or {}
+ with LOCKS[pid]:
+  editable(pid);p=load(pid)
+  po=p.setdefault('person_overlay_settings',{})
+  cur=NLE.default_label_settings(p)
+  if 'enabled' in data:cur['enabled']=bool(data.get('enabled'))
+  if 'show_role' in data:cur['show_role']=bool(data.get('show_role'))
+  if 'allow_reintro' in data:cur['allow_reintro']=bool(data.get('allow_reintro'))
+  if 'default_design' in data:
+   dd=data['default_design']
+   if dd=='auto_vary':cur['default_design']='auto_vary'
+   elif dd in NLE.LABEL_DESIGNS or dd in NLE.DESIGN_ALIASES:cur['default_design']=NLE.canonical_design(dd)
+  if 'default_animation' in data and data['default_animation'] in ('auto_vary',*NLE.LABEL_ANIMATIONS):cur['default_animation']=data['default_animation']
+  if 'text_color' in data:cur['text_color']=str(data['text_color'])[:16]
+  if 'accent_color' in data:cur['accent_color']=str(data['accent_color'])[:16]
+  if 'background_opacity' in data:
+   try:cur['background_opacity']=max(0,min(100,int(round(float(data['background_opacity'])))))
+   except (TypeError,ValueError):pass
+  if 'sfx_enabled' in data:
+   cur['sfx_enabled']=bool(data.get('sfx_enabled'))
+   po['sfx_enabled']=cur['sfx_enabled']
+  po['name_labels']=cur
+  save(p)
+  return jsonify({'project':public(p),'settings':cur,'labels':NLE.plan_animated_name_labels(p,folder(pid))})
+
+@app.post('/api/projects/<pid>/name-labels')
+def add_custom_animated_name_label(pid):
+ import name_label_engine as NLE
+ data=request.get_json(silent=True) or {}
+ nm=str(data.get('name') or '').strip()
+ if not nm:raise BadRequest('Enter a verified name for the label.')
+ with LOCKS[pid]:
+  editable(pid);p=load(pid);root=folder(pid)
+  lid='nl_man_'+uuid.uuid4().hex[:10]
+  rows=list(p.get('animated_name_labels') or [])
+  des_in=data.get('design')
+  des_norm=NLE.canonical_design(des_in) if (des_in in NLE.LABEL_DESIGNS or des_in in NLE.DESIGN_ALIASES) else 'investigative_glass_panel'
+  ent_anim=data.get('entrance_animation') or data.get('animation')
+  ent_anim=ent_anim if ent_anim in NLE.LABEL_ANIMATIONS else 'line_reveal_slide'
+  ext_anim=data.get('exit_animation')
+  ext_anim=ext_anim if ext_anim in NLE.LABEL_ANIMATIONS else 'crisp_dissolve'
+  rows.append({
+   'id':lid,'origin':'manual','name':nm[:80],'role':str(data.get('role') or '').strip()[:80],
+   'start_s':max(0.0,float(data.get('start_s') or 0.0)),
+   'duration_s':max(1.5,min(12.0,float(data.get('duration_s') or 3.8))),
+   'design':des_norm,
+   'animation':ent_anim,
+   'entrance_animation':ent_anim,
+   'exit_animation':ext_anim,
+   'position':data.get('position') if data.get('position') in NLE.LABEL_POSITIONS else 'auto',
+   'background_opacity':max(0,min(100,int(round(float(data.get('background_opacity',82)))))),
+   'enabled':True,'locked':False,
+  })
+  p['animated_name_labels']=rows;save(p)
+  return jsonify({'project':public(p),'labels':NLE.plan_animated_name_labels(p,root),'added':lid})
+
+@app.patch('/api/projects/<pid>/name-labels/<lid>')
+def patch_single_animated_name_label(pid,lid):
+ import name_label_engine as NLE
+ data=request.get_json(silent=True) or {}
+ action=str(data.get('action') or 'update').strip().lower()
+ with LOCKS[pid]:
+  editable(pid);p=load(pid);root=folder(pid)
+  rows=list(p.get('animated_name_labels') or [])
+  idx=next((i for i,r in enumerate(rows) if str(r.get('id'))==lid),None)
+  cur=dict(rows[idx]) if idx is not None else {'id':lid}
+  if action=='remove':
+   if cur.get('origin')=='manual' and idx is not None:rows.pop(idx)
+   else:
+    cur['removed']=True
+    if idx is not None:rows[idx]=cur
+    else:rows.append(cur)
+  elif action=='reset':
+   if cur.get('origin')=='manual':
+    for k in ('design','animation','entrance_animation','exit_animation','text_color','accent_color','position','background_opacity'):
+     cur.pop(k,None)
+    if idx is not None:rows[idx]=cur
+   elif idx is not None:
+    rows.pop(idx)
+  elif action=='regenerate':
+   planned=next((x for x in NLE.plan_animated_name_labels(p,root) if x['id']==lid),{})
+   cur_des=NLE.canonical_design(planned.get('design'))
+   cur_anim=planned.get('entrance_animation') or planned.get('animation') or 'line_reveal_slide'
+   des_list=list(NLE.LABEL_DESIGNS.keys());anim_list=list(NLE.LABEL_ANIMATIONS.keys())
+   cur['design']=des_list[(des_list.index(cur_des)+1)%len(des_list)] if cur_des in des_list else des_list[0]
+   nxt_anim=anim_list[(anim_list.index(cur_anim)+1)%len(anim_list)] if cur_anim in anim_list else anim_list[0]
+   cur['animation']=nxt_anim
+   cur['entrance_animation']=nxt_anim
+   cur['removed']=False
+   if idx is not None:rows[idx]=cur
+   else:rows.append(cur)
+  else:
+   for k in ('name','role','text_color','accent_color','sfx'):
+    if k in data:
+     val=str(data[k] or '').strip()[:80]
+     if not val and k in ('text_color','accent_color'):cur.pop(k,None)
+     else:cur[k]=val
+   if 'design' in data and (data['design'] in NLE.LABEL_DESIGNS or data['design'] in NLE.DESIGN_ALIASES):
+    cur['design']=NLE.canonical_design(data['design'])
+   if 'animation' in data and data['animation'] in NLE.LABEL_ANIMATIONS:
+    cur['animation']=data['animation']
+    cur['entrance_animation']=data['animation']
+   if 'entrance_animation' in data and data['entrance_animation'] in NLE.LABEL_ANIMATIONS:
+    cur['entrance_animation']=data['entrance_animation']
+    cur['animation']=data['entrance_animation']
+   if 'exit_animation' in data and data['exit_animation'] in NLE.LABEL_ANIMATIONS:
+    cur['exit_animation']=data['exit_animation']
+   if 'position' in data and data['position'] in NLE.LABEL_POSITIONS:cur['position']=data['position']
+   if 'background_opacity' in data:
+    try:cur['background_opacity']=max(0,min(100,int(round(float(data['background_opacity'])))))
+    except (TypeError,ValueError):pass
+   if 'start_s' in data:cur['start_s']=max(0.0,float(data['start_s']))
+   if 'duration_s' in data:cur['duration_s']=max(1.5,min(12.0,float(data['duration_s'])))
+   if 'enabled' in data:cur['enabled']=bool(data['enabled'])
+   if 'locked' in data:cur['locked']=bool(data['locked'])
+   cur['removed']=False
+   if idx is not None:rows[idx]=cur
+   else:rows.append(cur)
+  p['animated_name_labels']=rows
+  NLE.invalidate_single_label_cache(root,lid)
+  save(p)
+  labels_now=NLE.plan_animated_name_labels(p,root)
+  updated_lbl=next((x for x in labels_now if x['id']==lid),None)
+  return jsonify({'project':public(p),'labels':labels_now,'label':updated_lbl,'updated':lid})
+
+@app.get('/api/projects/<pid>/name-labels/<lid>/frame')
+def render_single_animated_name_label_frame(pid,lid):
+ import io
+ import name_label_engine as NLE
+ p=load(pid);root=folder(pid)
+ labels_now=NLE.plan_animated_name_labels(p,root)
+ entry=next((x for x in labels_now if x['id']==lid),None)
+ if not entry:raise NotFound('Name label not found.')
+ dur=float(entry.get('duration_s') or 3.6)
+ try:t_s=float(request.args.get('t',dur*0.45))
+ except (TypeError,ValueError):t_s=dur*0.45
+ w=max(320,min(1920,int(request.args.get('w',960) or 960)))
+ h=max(180,min(1080,int(request.args.get('h',540) or 540)))
+ im=NLE.render_name_label_frame(entry,t_s,w,h)
+ buf=io.BytesIO();im.save(buf,format='PNG',compress_level=1);buf.seek(0)
+ resp=send_file(buf,mimetype='image/png')
+ resp.headers['Cache-Control']='no-store'
+ return resp
 
 
 # ---- YouTube Footage Importer: a Markdown sheet of links in, S01.mp4 ... out ----
@@ -2959,6 +3699,10 @@ def perform_upload(pid,key=''):
    (root/'inputs/captions.srt').write_bytes(raw);p['srt']={'blocks':blocks,'name':f.filename};p['scenes']=[];p.pop('srt_recovery',None);p.pop('srt_removed',None)
    p['timeline_needs_rebuild']=True
    if compared is not None:p['srt']['compared']=compared
+   try:
+    from documentary import load_plan as _lp
+    _resync_motion_graphics_locked(p,root,_lp(root),save_if_changed=False)
+   except Exception:pass
   elif kind=='srt_block_map':
    from edl import parse,srt_signature
    expected_srt=request.form.get('expected_srt_signature')
@@ -3594,28 +4338,81 @@ def edit_scene_picture_scale(pid,sid):
   editable(pid);p=load(pid);scene=next((s for s in p['scenes'] if s['id']==sid),None)
   if scene is None:raise NotFound('Scene not found.')
   data=request.get_json(silent=True) or {}
-  if 'picture_scale' not in data:raise BadRequest('Specify a picture scale or null to use the project scale.')
-  value=data['picture_scale']
-  if value is not None and (isinstance(value,bool) or not isinstance(value,int) or not 100<=value<=200):raise BadRequest('Picture scale must be a whole percentage from 100 to 200, or null to use the project scale.')
-  if value is None:scene.pop('picture_scale',None)
-  else:scene['picture_scale']=value
+  if 'picture_scale' in data:
+   value=data['picture_scale']
+   if value is not None and (isinstance(value,bool) or not isinstance(value,(int,float)) or not 50<=int(round(value))<=250):
+    raise BadRequest('Picture scale must be a percentage from 50 to 250, or null to reset.')
+   if value is None:scene.pop('picture_scale',None)
+   else:scene['picture_scale']=int(round(value))
+  for pan_k in ('picture_pan_y','picture_pan_x'):
+   if pan_k in data:
+    pv=data[pan_k]
+    if pv is None:scene.pop(pan_k,None)
+    else:scene[pan_k]=max(-100.0,min(100.0,round(float(pv),2)))
   save(p);return jsonify(public(p))
 
 @app.patch('/api/projects/<pid>/scenes/picture-scale')
 def edit_selected_picture_scale(pid):
  with LOCKS[pid]:
-  editable(pid);p=load(pid);data=request.get_json(silent=True) or {};ids=data.get('scene_ids');value=data.get('picture_scale')
+  editable(pid);p=load(pid);data=request.get_json(silent=True) or {};ids=data.get('scene_ids')
   if not isinstance(ids,list) or not ids or any(not isinstance(x,str) for x in ids) or len(ids)!=len(set(ids)):raise BadRequest('Select one or more distinct timeline slots.')
-  if 'picture_scale' not in data or (value is not None and (isinstance(value,bool) or not isinstance(value,int) or not 100<=value<=200)):raise BadRequest('Picture scale must be a whole percentage from 100 to 200, or null to use the project scale.')
+  has_scale='picture_scale' in data
+  has_pan_y='picture_pan_y' in data
+  has_pan_x='picture_pan_x' in data
+  if not (has_scale or has_pan_y or has_pan_x):
+   raise BadRequest('Specify picture_scale, picture_pan_y, or picture_pan_x.')
+  value=data.get('picture_scale')
+  if has_scale and value is not None and (isinstance(value,bool) or not isinstance(value,(int,float)) or not 50<=int(round(value))<=250):
+   raise BadRequest('Picture scale must be a percentage from 50 to 250, or null to reset.')
   by_id={s['id']:s for s in p['scenes']}
   if any(x not in by_id for x in ids):raise BadRequest('A selected slot is no longer in this production; no changes were made.')
   for sid in ids:
-   if value is None:by_id[sid].pop('picture_scale',None)
-   else:by_id[sid]['picture_scale']=value
+   sc_obj=by_id[sid]
+   if has_scale:
+    if value is None:sc_obj.pop('picture_scale',None)
+    else:sc_obj['picture_scale']=int(round(value))
+   if has_pan_y:
+    py=data.get('picture_pan_y')
+    if py is None or abs(float(py))<0.01:sc_obj.pop('picture_pan_y',None)
+    else:sc_obj['picture_pan_y']=max(-100.0,min(100.0,round(float(py),2)))
+   if has_pan_x:
+    px=data.get('picture_pan_x')
+    if px is None or abs(float(px))<0.01:sc_obj.pop('picture_pan_x',None)
+    else:sc_obj['picture_pan_x']=max(-100.0,min(100.0,round(float(px),2)))
   save(p)
   if request.args.get('compact')=='1':
-   return jsonify({'id':p['id'],'updated':p['updated'],'scenes':[{ 'id':sid,'picture_scale':by_id[sid].get('picture_scale')} for sid in ids]})
+   return jsonify({'id':p['id'],'updated':p['updated'],'scenes':[{
+    'id':sid,
+    'picture_scale':by_id[sid].get('picture_scale'),
+    'picture_pan_y':by_id[sid].get('picture_pan_y'),
+    'picture_pan_x':by_id[sid].get('picture_pan_x'),
+   } for sid in ids]})
   return jsonify(public(p))
+
+@app.post('/api/projects/<pid>/undo-redo')
+def project_undo_redo(pid):
+ data=request.get_json(silent=True) or {}
+ direction=str(data.get('direction') or 'undo').strip().lower()
+ with LOCKS[pid]:
+  editable(pid);cur=load(pid)
+  if direction=='undo':
+   ustk=_UNDO_STACKS.get(pid) or []
+   if not ustk:raise BadRequest('Nothing to undo.')
+   target=ustk.pop()
+   _REDO_STACKS.setdefault(pid,[]).append(cur)
+  elif direction=='redo':
+   rstk=_REDO_STACKS.get(pid) or []
+   if not rstk:raise BadRequest('Nothing to redo.')
+   target=rstk.pop()
+   _UNDO_STACKS.setdefault(pid,[]).append(cur)
+  else:
+   raise BadRequest('direction must be undo or redo.')
+  _HISTORY_APPLYING.add(pid)
+  try:
+   save(target)
+  finally:
+   _HISTORY_APPLYING.discard(pid)
+  return jsonify({'ok':True,'direction':direction,'project':public(target)})
 
 @app.post('/api/projects/<pid>/scenes/approve')
 def approve_scenes(pid):
@@ -3701,6 +4498,8 @@ def manifest(p, strict=None, enhance_picture=False):
    shot['strict_source_frames']=[timing['source_start_frame'],timing['source_end_frame']]
    shot['video_in_ms']=timing['placed_in_ms'];shot['video_out_ms']=timing['placed_out_ms']
   shot['picture_scale']=s.get('picture_scale',p.get('picture_scale',100))
+  shot['picture_pan_y']=float(s.get('picture_pan_y') or 0.0)
+  shot['picture_pan_x']=float(s.get('picture_pan_x') or 0.0)
   # Framing is per shot so a single differently-shaped insert can be fitted without
   # changing how the rest of the film is framed.
   shot['framing']=s.get('framing') or p.get('framing','auto')
@@ -3783,13 +4582,14 @@ def add_documentary_bite(pid):
  from documentary import load_plan,validate_bite,annotate_plan
  root=folder(pid);data=request.get_json(silent=True) or {}
  with LOCKS[pid]:
-  plan=load_plan(root)
+  p=load(pid);plan=load_plan(root)
   if data.get('revision')!=plan['revision']:raise BadRequest('The sound-bite plan changed in another window. Reopen it before saving.')
   if len(plan['bites'])>=200:raise BadRequest('The plan is limited to 200 sound bites.')
-  try:bite=validate_bite(load(pid),root,data,lambda path:probe(path)['has_audio'])
+  try:bite=validate_bite(p,root,data,lambda path:probe(path)['has_audio'])
   except (ValueError,OSError) as e:raise BadRequest(str(e))
   plan['bites'].append(bite);plan['bites'].sort(key=lambda x:(x['pause_s'],x['created']))
   plan['revision']+=1;write(root/'documentary_plan.json',plan)
+  _resync_motion_graphics_locked(p,root,plan)
   return jsonify(annotate_plan(load(pid),root,plan))
 
 @app.put('/api/projects/<pid>/documentary-bites')
@@ -3808,6 +4608,7 @@ def replace_documentary_bites(pid):
   except (ValueError,OSError,TypeError,AttributeError) as e:raise BadRequest(str(e))
   new.sort(key=lambda b:(b['pause_s'],b['created']));plan['bites']=new;plan['revision']+=1
   write(root/'documentary_plan.json',plan)
+  _resync_motion_graphics_locked(project,root,plan)
   return jsonify(annotate_plan(project,root,plan))
 
 @app.patch('/api/projects/<pid>/documentary-bites/<bid>')
@@ -3827,6 +4628,7 @@ def move_documentary_bite(pid,bid):
   except (ValueError,OSError) as e:raise BadRequest(str(e))
   old['pause_s']=checked['pause_s'];plan['bites'].sort(key=lambda b:(b['pause_s'],b['created']));plan['revision']+=1
   write(root/'documentary_plan.json',plan)
+  _resync_motion_graphics_locked(p,root,plan)
   return jsonify(annotate_plan(p,root,plan))
 
 @app.delete('/api/projects/<pid>/documentary-bites/<bid>')
@@ -3834,11 +4636,12 @@ def remove_documentary_bite(pid,bid):
  from documentary import load_plan,annotate_plan
  root=folder(pid);data=request.get_json(silent=True) or {}
  with LOCKS[pid]:
-  plan=load_plan(root)
+  p=load(pid);plan=load_plan(root)
   if data.get('revision')!=plan['revision']:raise BadRequest('The sound-bite plan changed in another window. Reopen it before removing anything.')
   new=[x for x in plan['bites'] if x['id']!=bid]
   if len(new)==len(plan['bites']):raise NotFound('Sound bite not found.')
   plan['bites']=new;plan['revision']+=1;write(root/'documentary_plan.json',plan)
+  _resync_motion_graphics_locked(p,root,plan)
   return jsonify(annotate_plan(load(pid),root,plan))
 
 @app.post('/api/projects/<pid>/documentary-audio')
@@ -4032,12 +4835,44 @@ def update_documentary_audio_levels(pid):
    if isinstance(value,bool) or not isinstance(value,int):raise BadRequest('Music level must be a whole percentage.')
    if not 1<=value<=100:raise BadRequest('Music level must be between 1 and 100 percent. Use the music switch to turn the bed off.')
    music['volume_percent']=value;p['documentary_music']=music
+  for bkey in ('noise_reduction','normalize_loudness'):
+   if bkey in data:
+    levels[bkey]=bool(data[bkey])
   levels.setdefault('narration_percent',100);levels.setdefault('clip_percent',100)
+  levels.setdefault('noise_reduction',False);levels.setdefault('normalize_loudness',False)
   p['documentary_audio_levels']=levels;save(p)
   state=music_settings(p);state['file_present']=bool((p.get('documentary_music') or {}).get('name'))
   state['volume_percent']=(p.get('documentary_music') or {}).get('volume_percent',state.get('volume_percent',35))
   state['narration_percent']=levels['narration_percent'];state['clip_percent']=levels['clip_percent']
+  state['noise_reduction']=bool(levels.get('noise_reduction',False))
+  state['normalize_loudness']=bool(levels.get('normalize_loudness',False))
  return jsonify(state)
+
+
+@app.patch('/api/projects/<pid>/srt-block')
+def update_srt_block_text(pid):
+ """Edit an individual SRT caption line's display text without altering SRT timing."""
+ data=request.get_json(silent=True) or {}
+ idx=data.get('index')
+ text=str(data.get('text') or '').strip()
+ if not isinstance(idx,int) or idx<0:raise BadRequest('Valid caption block index required.')
+ if not text:raise BadRequest('Caption text cannot be empty.')
+ with LOCKS[pid]:
+  editable(pid);p=load(pid)
+  blocks=((p.get('srt') or {}).get('blocks')) or []
+  if idx>=len(blocks):raise NotFound('Caption block not found.')
+  blocks[idx]['text']=text
+  # Sync caption_phrases if present
+  phrases=p.get('caption_phrases') or []
+  b_num=blocks[idx].get('number')
+  if idx<len(phrases) and phrases[idx].get('start_ms')==blocks[idx].get('start_ms'):
+   phrases[idx]['text']=text
+  else:
+   for ph in phrases:
+    if ph.get('number')==b_num or (ph.get('start_ms')==blocks[idx].get('start_ms') and ph.get('end_ms')==blocks[idx].get('end_ms')):
+     ph['text']=text
+  save(p)
+  return jsonify({'ok':True,'index':idx,'block':blocks[idx],'project':public(p)})
 
 @app.get('/api/projects/<pid>/documentary-music/file')
 def documentary_music_file(pid):
@@ -4365,6 +5200,7 @@ def _documentary_beat_build_work(pid, root, data, report):
   decision_path=root/'reviews'/'documentary_frame_decisions.json'
   decision_archive=(root/'reviews'/f'documentary_frame_decisions_invalidated_{uuid.uuid4().hex}.json') if strict and decision_path.is_file() else None
   try:
+   _resync_motion_graphics_locked(staged,root,plan,save_if_changed=False)
    write(oldpath,plan)
    if decision_archive:decision_path.replace(decision_archive)
    save(staged)
@@ -4376,9 +5212,11 @@ def _documentary_beat_build_work(pid, root, data, report):
    if old_project is not None:project_path.write_bytes(old_project)
    raise
  report('save',1.0)
- # A cutaway file chosen before this build is applied now (v20).
+ # A cutaway file chosen before this build is applied now (v20), followed by
+ # automatic soundbite cutaway analysis when enabled (preserving scripted/locked rows).
  try:
   if _apply_pending_cutaways(pid):staged=load(pid)
+  if _auto_apply_soundbite_cutaways(pid):staged=load(pid)
  except Exception:pass
  # Start the review mix straight away, so the timeline plays without another click.
  # It runs on its own thread; a build that cannot be previewed yet still succeeds.
@@ -4629,13 +5467,45 @@ def remove_documentary_bite_speech(pid,bid):
   data['bites'].pop(bid);write(speech_path(root),data)
  return jsonify({'removed':bid})
 
+def _has_soundbite_timeline(p,root):
+ if (p.get('documentary_beat_review') or {}).get('fitted_beats'):return True
+ from documentary import load_plan
+ raw=load_plan(root) or {}
+ return bool(raw.get('bites') or any((s.get('plan_row') or {}).get('kind')=='sound_bite' for s in (p.get('scenes') or [])))
+
 @app.get('/api/projects/<pid>/documentary-cutaways')
 def get_documentary_cutaways(pid):
+ from documentary_cutaways import default_settings
  with LOCKS[pid]:
-  p=load(pid)
+  p=load(pid);root=folder(pid)
   if p.get('edit_mode')!='documentary':raise BadRequest('Documentary projects only.')
-  return jsonify({'cutaways':p.get('documentary_cutaways') or [],'version':1,
-                  'note':'Reviewed picture changes only. The original soundbite audio is not edited.'})
+  lib=[]
+  for a in (p.get('assets') or []):
+   nm=a.get('original_name') or a.get('name')
+   if a.get('kind') in ('image','video') and nm:
+    lib.append({'id':a.get('id'),'name':nm,'kind':a.get('kind'),'duration':a.get('duration')})
+  return jsonify({'cutaways':p.get('documentary_cutaways') or [],'version':2,
+                  'settings':default_settings(p),'library':lib,
+                  'ready':_has_soundbite_timeline(p,root),
+                  'note':'Picture-only cutaways over continuous soundbite audio. Narrator SRT and interview audio are never modified.'})
+
+def _auto_apply_soundbite_cutaways(pid):
+ """Automatically analyse soundbites after a storyboard build when auto_enabled is True."""
+ from documentary_cutaways import analyse_project_soundbites,default_settings
+ with LOCKS[pid]:
+  p=load(pid);root=folder(pid)
+  if p.get('edit_mode')!='documentary' or not _has_soundbite_timeline(p,root):return False
+  cfg=default_settings(p)
+  if not cfg.get('auto_enabled',True):return False
+  try:
+   res=analyse_project_soundbites(p,root)
+   rows=_validated_cutaways(p,root,res['cutaways'])
+   p['documentary_cutaways']=rows
+   p['cutaway_bite_transcripts']=res.get('bite_transcripts',[])
+   save(p)
+   return True
+  except Exception:
+   return False
 
 def _validated_cutaways(p,root,cutaways,sound=None):
  """Tie approvals to the current script/source and check the picture still fits.
@@ -4690,7 +5560,7 @@ def save_documentary_cutaways(pid):
  with LOCKS[pid]:
   editable(pid);p=load(pid);root=folder(pid)
   if p.get('edit_mode')!='documentary':raise BadRequest('Cutaways are for documentary projects.')
-  if not (p.get('documentary_beat_review') or {}).get('fitted_beats'):
+  if not _has_soundbite_timeline(p,root):
    # v20: the file can be chosen before the Beat timeline exists. It is checked now,
    # kept, and applied by the next successful Beat build.
    if not cutaways:
@@ -4730,7 +5600,7 @@ def approve_documentary_cutaways(pid):
  with LOCKS[pid]:
   editable(pid);p=load(pid);root=folder(pid)
   if p.get('edit_mode')!='documentary':raise BadRequest('Cutaways are for documentary projects.')
-  if not (p.get('documentary_beat_review') or {}).get('fitted_beats'):raise BadRequest('Build the Beat timeline first.')
+  if not _has_soundbite_timeline(p,root):raise BadRequest('Build the documentary timeline first.')
   try:rows=parse(p.get('documentary_cutaways') or [])
   except (ValueError,TypeError) as exc:raise BadRequest(str(exc))
   known={r['id'].upper() for r in rows}
@@ -4768,7 +5638,131 @@ def approve_documentary_cutaways(pid):
     rows=current
   p['documentary_cutaways']=rows
   save(p)
-  return jsonify({'version':1,'cutaways':rows,'active':sum(bool(x['approved']) for x in rows),'rejected':rejected})
+  return jsonify({'version':2,'cutaways':rows,'active':sum(bool(x['approved']) for x in rows),'rejected':rejected})
+
+@app.patch('/api/projects/<pid>/documentary-cutaways/settings')
+def patch_documentary_cutaway_settings(pid):
+ from documentary_cutaways import default_settings
+ data=request.get_json(silent=True) or {}
+ with LOCKS[pid]:
+  editable(pid);p=load(pid)
+  if p.get('edit_mode')!='documentary':raise BadRequest('Documentary projects only.')
+  cur=default_settings(p)
+  if 'auto_enabled' in data:cur['auto_enabled']=bool(data.get('auto_enabled'))
+  if 'auto_approve' in data:cur['auto_approve']=bool(data.get('auto_approve'))
+  if 'prefer_variety' in data:cur['prefer_variety']=bool(data.get('prefer_variety'))
+  if data.get('default_transition') in ('cut','fadefast','dissolve'):cur['default_transition']=data['default_transition']
+  if data.get('photo_motion') in ('auto','zoom_in','zoom_out','pan_right','pan_left','none'):cur['photo_motion']=data['photo_motion']
+  p['cutaway_settings']=cur
+  save(p)
+  return jsonify({'settings':cur})
+
+@app.post('/api/projects/<pid>/documentary-cutaways/analyse')
+def analyse_documentary_cutaways(pid):
+ """Transcribe soundbites locally and generate verified picture-only cutaways."""
+ from documentary_cutaways import analyse_project_soundbites,default_settings
+ from documentary import load_plan,annotate_plan
+ data=request.get_json(silent=True) or {}
+ seed=int(data.get('seed') or 0)
+ with LOCKS[pid]:
+  editable(pid);p=load(pid);root=folder(pid)
+  if p.get('edit_mode')!='documentary':raise BadRequest('Cutaways are for documentary projects.')
+  if not _has_soundbite_timeline(p,root):raise BadRequest('Build the documentary timeline with soundbites first.')
+  try:
+   sound=annotate_plan(p,root,load_plan(root))
+   res=analyse_project_soundbites(p,root,sound=sound,step_seed=seed)
+   rows=_validated_cutaways(p,root,res['cutaways'],sound=sound)
+  except (ValueError,KeyError,TypeError,OSError) as exc:
+   raise BadRequest(str(exc))
+  p['documentary_cutaways']=rows
+  p['cutaway_bite_transcripts']=res.get('bite_transcripts',[])
+  save(p)
+  return jsonify({'version':2,'cutaways':rows,'active':sum(bool(x['approved']) for x in rows),
+                  'generated_count':res['generated_count'],'preserved_count':res['preserved_count'],
+                  'bite_transcripts':res['bite_transcripts'],'settings':default_settings(p),
+                  'note':'Soundbites transcribed locally; verified cutaways matched without altering interview audio or narrator SRT.'})
+
+@app.patch('/api/projects/<pid>/documentary-cutaways/<cid>')
+def patch_single_documentary_cutaway(pid,cid):
+ """Manual per-cutaway controls: replace media, trim IN/OUT, transition, motion, lock, regenerate, or remove."""
+ from fractions import Fraction
+ from documentary_cutaways import parse,millis,_nearest,analyse_project_soundbites
+ from documentary import load_plan,annotate_plan
+ from documentary_render_plan import plan as make_picture
+ data=request.get_json(silent=True) or {}
+ action=str(data.get('action') or 'update').strip().lower()
+ target_id=str(cid or '').strip().upper()
+ with LOCKS[pid]:
+  editable(pid);p=load(pid);root=folder(pid)
+  if p.get('edit_mode')!='documentary':raise BadRequest('Documentary projects only.')
+  rows=parse(p.get('documentary_cutaways') or [])
+  idx=next((i for i,r in enumerate(rows) if r['id'].upper()==target_id),None)
+  if idx is None:raise NotFound(f'Cutaway {target_id} not found.')
+  sound=annotate_plan(p,root,load_plan(root))
+  if action=='remove':
+   rows.pop(idx)
+   rows=_validated_cutaways(p,root,rows,sound=sound)
+   p['documentary_cutaways']=rows;save(p)
+   return jsonify({'version':2,'cutaways':rows,'active':sum(bool(x['approved']) for x in rows),'removed':target_id})
+  if action=='regenerate':
+   seed=int(data.get('seed') or int(time.time()*10)%7+1)
+   res=analyse_project_soundbites(p,root,sound=sound,only_cutaway_id=target_id,step_seed=seed)
+   rows=_validated_cutaways(p,root,res['cutaways'],sound=sound)
+   p['documentary_cutaways']=rows;save(p)
+   return jsonify({'version':2,'cutaways':rows,'active':sum(bool(x['approved']) for x in rows)})
+
+  row=dict(rows[idx])
+  if 'approved' in data:row['approved']=bool(data.get('approved'))
+  if 'locked' in data:row['locked']=bool(data.get('locked'))
+  if 'transition_in' in data and data['transition_in'] in ('cut','fadefast','dissolve'):
+   row['transition_in']=data['transition_in']
+   if 'transition_out' not in data:row['transition_out']=data['transition_in']
+  if 'transition_out' in data and data['transition_out'] in ('cut','fadefast','dissolve'):
+   row['transition_out']=data['transition_out']
+  if 'photo_motion' in data and data['photo_motion'] in ('auto','zoom_in','zoom_out','pan_right','pan_left','none'):
+   row['photo_motion']=data['photo_motion']
+  if 'timeline_in_ms' in data:row['timeline_in_ms']=millis(data['timeline_in_ms'],'Film IN')
+  if 'timeline_out_ms' in data:row['timeline_out_ms']=millis(data['timeline_out_ms'],'Film OUT')
+
+  # Replace picture_source or re-align video source_out_ms when film window changed
+  new_pic=str(data.get('picture_source') or row['picture_source']).strip()
+  assets=p.get('assets') or []
+  hit=[a for a in assets if (a.get('original_name') or a.get('name'))==new_pic]
+  if len(hit)!=1:raise BadRequest(f'Asset {new_pic} not found or ambiguous.')
+  asset=hit[0]
+  base_pic=make_picture(dict(p,documentary_cutaways=[]),root,sound)
+  fps=Fraction(str(base_pic.get('fps') or '30'))
+  f0=_nearest(row['timeline_in_ms'],fps);f1=_nearest(row['timeline_out_ms'],fps)
+  if f1<=f0:raise BadRequest('Film OUT must follow Film IN.')
+  row['timeline_in_ms']=round(f0*1000/float(fps))
+  row['timeline_out_ms']=round(f1*1000/float(fps))
+  out_frames=f1-f0
+
+  if asset.get('kind')=='image':
+   row['picture_source']=new_pic
+   row['source_in_ms']=None;row['source_out_ms']=None
+  else:
+   from strict_cuts import source_rate
+   src_path=(root/str(asset.get('path') or '')).resolve()
+   src_fps=Fraction(source_rate(src_path))
+   s_in_ms=millis(data['source_in_ms'],'Picture IN') if 'source_in_ms' in data and data['source_in_ms'] is not None else (row.get('source_in_ms') if new_pic==row['picture_source'] and row.get('source_in_ms') is not None else 500)
+   first_src=_nearest(s_in_ms,src_fps)
+   end_src=first_src+(out_frames if src_fps==fps else int(round(float(Fraction(out_frames,1)/fps*src_fps))))
+   row['picture_source']=new_pic
+   row['source_in_ms']=round(first_src*1000/float(src_fps))
+   row['source_out_ms']=round(end_src*1000/float(src_fps))
+
+  if any(k in data for k in ('picture_source','timeline_in_ms','timeline_out_ms','transition_in','photo_motion')):
+   row['origin']='manual'
+  rows[idx]=row
+  try:
+   rows=parse(rows)
+   rows=_validated_cutaways(p,root,rows,sound=sound)
+  except ValueError as exc:
+   raise BadRequest(str(exc))
+  p['documentary_cutaways']=rows
+  save(p)
+  return jsonify({'version':2,'cutaways':rows,'active':sum(bool(x['approved']) for x in rows),'updated':target_id})
 
 @app.get('/api/projects/<pid>/documentary-beat-playback-schedule')
 def documentary_beat_playback_schedule(pid):
@@ -5019,7 +6013,9 @@ def _strict_storyboard_fingerprint(project):
    'timeline_out_ms':row.get('timeline_out_ms'),'script_beat':row.get('script_beat'),
    'camera':scene.get('camera'),'transition':scene.get('transition'),
    'transition_handle_frames':scene.get('transition_handle_frames'),
-   'picture_scale':scene.get('picture_scale')})
+   'picture_scale':scene.get('picture_scale'),
+   'picture_pan_y':scene.get('picture_pan_y'),
+   'picture_pan_x':scene.get('picture_pan_x')})
  return hashlib.sha256(json.dumps(rows,sort_keys=True,separators=(',',':'),default=str).encode()).hexdigest()
 
 def start_documentary_final(pid,p,data):
@@ -5057,7 +6053,8 @@ def start_documentary_final(pid,p,data):
    original=(root/'inputs'/'captions.srt').read_text(encoding='utf-8-sig')
    if parse_srt(original)!=(p.get('srt') or {}).get('blocks'):raise ValueError('The original SRT no longer matches the project.')
    adjusted=adjusted_srt(original,p,plan,data.get('subtitle_splits') or [])
-   subtitle_ass=make_single_line_ass(parse_srt(adjusted),width,height,p.get('caption_preset'),p.get('caption_size'),p.get('caption_position'))
+   ass_h=max(2,(round(width*9/16)//2)*2) if p.get('format')=='portrait' else height
+   subtitle_ass=make_single_line_ass(parse_srt(adjusted),width,ass_h,p.get('caption_preset'),p.get('caption_size'),p.get('caption_position'))
   def current(original,source_plan):
    with LOCKS[pid]:
     now=load(pid);now_plan=annotate_plan(now,root,load_plan(root))
@@ -5659,6 +6656,205 @@ def dependency_repair():
  import dependencies
  started=dependencies.start_repair(BASE)
  return jsonify({**dependencies.status(),'started':started}),202
+
+# ==============================================================================
+# COLOUR FILTERS API
+# ==============================================================================
+@app.get('/api/projects/<pid>/filters')
+def filter_list(pid):
+    editable(pid); p=load(pid); root=folder(pid)
+    from color_filters import list_all_filters, resolve_scene_filter, normalize_filter_spec
+    filters=list_all_filters()
+    # Add per-scene effective filter for each scene (footage scope resolution)
+    for s in (p.get('scenes') or []):
+        s['_effective_color_filter']=resolve_scene_filter(s,p)
+    return jsonify({'filters':filters,'global':p.get('global_color_filter')})
+
+@app.post('/api/projects/<pid>/filters/import')
+def filter_import(pid):
+    editable(pid); p=load(pid); root=folder(pid)
+    f=request.files.get('file')
+    if not f:return jsonify({'error':'No .cube file provided.'}),400
+    from color_filters import import_custom_cube_lut
+    entry=import_custom_cube_lut(f.filename,f.read())
+    p['custom_luts']=p.get('custom_luts',[])
+    p['custom_luts'].append(entry)
+    save(p)
+    return jsonify({'lut':entry,'project':public(p)}),201
+
+@app.delete('/api/projects/<pid>/filters/<lut_id>')
+def filter_delete(pid,lut_id):
+    editable(pid); p=load(pid); root=folder(pid)
+    from color_filters import delete_custom_cube_lut
+    ok=delete_custom_cube_lut(lut_id)
+    if not ok:return jsonify({'error':'Custom LUT not found.'}),404
+    p['custom_luts']=[x for x in (p.get('custom_luts') or []) if x.get('id')!=lut_id]
+    save(p)
+    return jsonify({'deleted':True,'id':lut_id,'project':public(p)})
+
+@app.post('/api/projects/<pid>/filters/apply')
+def filter_apply(pid):
+    editable(pid); p=load(pid); root=folder(pid)
+    data=request.get_json(silent=True) or {}
+    mode=str(data.get('mode','scene'))       # 'scene' | 'project'
+    spec=data.get('filter')                   # {'id':..., 'intensity':...} or None
+    scene_ids=data.get('scene_ids') or []
+    apply_to_overlays=bool(data.get('apply_to_overlays',False))
+    if mode=='project':
+        p['global_color_filter']=normalize_filter_spec(spec) if spec else None
+        if p['global_color_filter'] is not None:
+            p['global_color_filter']['apply_to_overlays']=apply_to_overlays
+        save(p)
+        return jsonify({'project':public(p)})
+    if mode=='scene' and scene_ids:
+        scenes_by_id={s.get('id'):s for s in p.get('scenes') or []}
+        for sid in scene_ids:
+            sc=scenes_by_id.get(sid)
+            if sc:sc['color_filter']=normalize_filter_spec(spec) if spec else None
+        save(p)
+        return jsonify({'project':public(p)})
+    return jsonify({'error':'Invalid filter apply request.'}),400
+
+@app.post('/api/projects/<pid>/filters/reset')
+def filter_reset(pid):
+    editable(pid); p=load(pid)
+    data=request.get_json(silent=True) or {}
+    mode=str(data.get('mode','scene'))
+    if mode=='project':
+        p['global_color_filter']=None
+        save(p)
+        return jsonify({'project':public(p)})
+    scene_ids=data.get('scene_ids') or []
+    if scene_ids:
+        scenes_by_id={s.get('id'):s for s in p.get('scenes') or []}
+        for sid in scene_ids:
+            sc=scenes_by_id.get(sid)
+            if sc:sc['color_filter']=None
+        save(p)
+        return jsonify({'project':public(p)})
+    return jsonify({'error':'Invalid filter reset request.'}),400
+
+@app.get('/api/projects/<pid>/filters/recommend')
+def filter_recommend(pid):
+    editable(pid); p=load(pid); root=folder(pid)
+    from color_filters import recommend_filters_for_project
+    return jsonify(recommend_filters_for_project(p,root))
+
+@app.get('/api/projects/<pid>/filters/thumbnail/<asset_id>')
+def filter_thumbnail(pid,asset_id):
+    editable(pid); p=load(pid); root=folder(pid)
+    from color_filters import render_filter_thumbnail_jpeg
+    filter_id=request.args.get('filter_id') or p.get('global_color_filter',{}).get('id')
+    intensity=int(request.args.get('intensity','100'))
+    img=render_filter_thumbnail_jpeg(p,root,asset_id=asset_id,filter_id=filter_id,intensity=intensity)
+    if not img:return jsonify({'error':'Unable to build thumbnail.'}),400
+    return send_file(img,mimetype='image/jpeg',download_name=f'filter-thumb-{asset_id}.jpg')
+
+# ==============================================================================
+# SFX LIBRARY API
+# ==============================================================================
+@app.get('/api/sfx/library')
+def sfx_library_list():
+    category=request.args.get('category')
+    q=(request.args.get('q') or '').strip().lower()
+    from sfx_library import list_all_sfx
+    data=list_all_sfx()
+    sounds=data.get('sounds',[])
+    if category and category not in ('All','Favourites'):
+        sounds=[s for s in sounds if s.get('category')==category]
+    if q:
+        sounds=[s for s in sounds if q in s.get('name','').lower() or q in s.get('category','').lower() or q in s.get('origin','').lower()]
+    return jsonify({'categories':data.get('categories',[]),'total_count':len(sounds),'sounds':sounds})
+
+@app.get('/api/sfx/stream/<path:sound_id>')
+def sfx_stream(sound_id):
+    from sfx_library import resolve_sound_file
+    path=resolve_sound_file(sound_id)
+    if not path or not path.is_file():return jsonify({'error':'Sound not found.'}),404
+    return send_file(path,mimetype='audio/wav',download_name=path.name)
+
+@app.post('/api/sfx/custom/upload')
+def sfx_custom_upload():
+    files=request.files.getlist('file')
+    if not files:return jsonify({'error':'No files provided.'}),400
+    category=request.form.get('category','Imported')
+    from sfx_library import import_custom_sfx_file
+    results=[]
+    for f in files:
+        entry=import_custom_sfx_file(f.filename,f.read(),category=category)
+        results.append(entry)
+    return jsonify({'imported':results,'count':len(results)}),201
+
+@app.put('/api/sfx/custom/<sound_id>')
+def sfx_custom_update(sound_id):
+    data=request.get_json(silent=True) or {}
+    from sfx_library import update_library_sound
+    try:result=update_library_sound(sound_id,data)
+    except KeyError:return jsonify({'error':'Sound not found.'}),404
+    except ValueError as e:return jsonify({'error':str(e)}),400
+    return jsonify(result)
+
+@app.delete('/api/sfx/custom/<sound_id>')
+def sfx_custom_delete(sound_id):
+    from sfx_library import delete_custom_sfx
+    ok=delete_custom_sfx(sound_id)
+    if not ok:return jsonify({'error':'Custom sound not found or cannot be deleted.'}),400
+    return jsonify({'deleted':True,'id':sound_id})
+
+@app.get('/api/sfx/snap-points')
+def sfx_snap_points():
+    pid=request.args.get('pid')
+    if not pid:return jsonify({'error':'Missing pid.'}),400
+    editable(pid);p=load(pid);root=folder(pid)
+    from sfx_library import collect_sfx_snap_points
+    return jsonify({'snap_points':collect_sfx_snap_points(p,root)})
+
+@app.get('/api/sfx/timeline')
+def sfx_timeline_get():
+    pid=request.args.get('pid')
+    if not pid:return jsonify({'error':'Missing pid.'}),400
+    editable(pid);p=load(pid)
+    from sfx_library import get_project_sfx_timeline
+    return jsonify(get_project_sfx_timeline(p))
+
+@app.post('/api/sfx/timeline')
+def sfx_timeline_set():
+    pid=request.args.get('pid')
+    if not pid:return jsonify({'error':'Missing pid.'}),400
+    editable(pid);p=load(pid)
+    data=request.get_json(silent=True) or {}
+    tl=data.get('timeline') or {}
+    # Validate structure
+    ao=tl.get('auto_overrides') or {}
+    mc=tl.get('manual_clips') or []
+    if not isinstance(ao,dict) or not isinstance(mc,list):return jsonify({'error':'Invalid timeline structure.'}),400
+    p['sfx_timeline']={'auto_overrides':ao,'manual_clips':mc}
+    save(p)
+    return jsonify({'project':public(p),'sfx_timeline':p['sfx_timeline']})
+
+# ==============================================================================
+# SFX PACK DOWNLOAD / REPAIR (clean install restore)
+# ==============================================================================
+@app.post('/api/sfx/pack/download-repair')
+def sfx_pack_download_repair():
+    from sfx_library import download_repair_pack
+    results = download_repair_pack()
+    return jsonify(results)
+
+
+@app.post('/api/sfx/favourite/<sound_id>')
+def sfx_favourite_toggle(sound_id):
+    data = request.get_json(silent=True) or {}
+    want = bool(data.get('favourite', True))
+    from sfx_library import update_library_sound, list_all_sfx
+    try:
+        result = update_library_sound(sound_id, {'favourite': want})
+    except KeyError:
+        return jsonify({'error': 'Sound not found.'}), 404
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    return jsonify({'sound_id': sound_id, 'favourite': want, 'sound': result})
+
 
 @app.errorhandler(500)
 def internal(e):return jsonify({'error':'The operation could not finish. Your saved project remains on disk. Check server diagnostics.'}),500

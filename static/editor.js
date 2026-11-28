@@ -82,24 +82,22 @@ function mediaTileHTML(a){
 }
 function poolAudioTile(name,duration,isMusic=false){
   const bars=[38,62,84,48,72,96,58,80,44,68,92,54,76,60,88,46,70,94,56,82,50,74,66,90,52,78];
-  const action=isMusic?'docPickMusic()':"manage('brief')";
-  const title=isMusic?`Replace music: ${name}`:name;
+  const action=isMusic?"window.selectMediaPoolAudio?.('music')":"window.selectMediaPoolAudio?.('narration')";
+  const title=isMusic?`Music settings: ${name}`:`Narration settings: ${name}`;
   const wave=bars.map(height=>`<i style="height:${height}%"></i>`).join('');
   return {kind:'audio',html:`<button type="button" class="pool-tile pool-audio${isMusic?' pool-music':''}" onclick="${action}" title="${E(title)}" aria-label="${E(isMusic?title:'Audio: '+name)}"><span class="tile-shot"><span class="wave" aria-hidden="true">${wave}</span><em>${isMusic?'MUSIC':'AUDIO'}</em><b>${tileLen(duration)}</b></span><span class="tile-name">${E(name.replace(/\.[^.]+$/,''))}</span></button>`};
 }
 function poolSrtTile(srt){
-  return {kind:'srt',html:`<button type="button" class="pool-tile pool-srt" onclick="manage('brief')" title="${E(srt.name||'captions')}"><span class="tile-shot"><span class="srt-plate" aria-hidden="true">SRT</span><em>TIMING</em><b>${srt.blocks.length}</b></span><span class="tile-name">${E((srt.name||'captions').replace(/\.[^.]+$/,''))}</span></button>`};
+  return {kind:'srt',html:`<button type="button" class="pool-tile pool-srt" onclick="window.selectMediaPoolSrt?.()" title="${E(srt.name||'captions')}"><span class="tile-shot"><span class="srt-plate" aria-hidden="true">SRT</span><em>TIMING</em><b>${srt.blocks.length}</b></span><span class="tile-name">${E((srt.name||'captions').replace(/\.[^.]+$/,''))}</span></button>`};
 }
 function renderMediaPool(){
  const requirement=P?.footage_requirements;
  const reqPool=$('#footage-requirements-pool');
- reqPool.textContent=requirement?.status==='found'?`${requirement.total} script file${requirement.total===1?'':'s'} · ${requirement.matched} matched · ${requirement.missing} missing${requirement.ambiguous?' · '+requirement.ambiguous+' duplicate':''}`:P?.production_script?'No video filenames recognized in script':'Upload a production script to see the footage count.';
+ if(reqPool)reqPool.textContent=requirement?.status==='found'?`${requirement.total} script file${requirement.total===1?'':'s'} · ${requirement.matched} matched · ${requirement.missing} missing${requirement.ambiguous?' · '+requirement.ambiguous+' duplicate':''}`:P?.production_script?'No video filenames recognized in script':'Import video, photos, audio or SRT straight from your PC.';
  const isDocumentary=P?.edit_mode==='documentary';
  const music=isDocumentary&&docMusic?.file_present?docMusic:null;
  const musicButton=$('#pool-add-music');
- musicButton.hidden=!isDocumentary;
- musicButton.title=music?'Replace background music':'Add background music or SFX';
- musicButton.innerHTML=music?'<span aria-hidden="true">♪</span> Music':'<span aria-hidden="true">+</span> Add music';
+ if(musicButton)musicButton.hidden=true;
  const visibleAssets=assets().filter(a=>!(P?.picture_policy==='clips_only'&&a.kind==='image'&&a.derived_from));
  const want=(typeof poolFilter==='string'?poolFilter:'all');
  const tiles=[];
@@ -107,12 +105,12 @@ function renderMediaPool(){
  if(P?.voiceover)tiles.push(poolAudioTile(P.voiceover.name,P.voiceover.duration));
  if(P?.srt)tiles.push(poolSrtTile(P.srt));
  if(music)tiles.push(poolAudioTile(music.name||'Background music',music.duration_s,true));
- $('#source-count').textContent=tiles.length;
+ if($('#source-count'))$('#source-count').textContent=tiles.length;
  // Filtering only hides tiles; the pool order never changes underneath.
- const shown=tiles.filter(t=>want==='all'||t.kind===want||(want==='audio'&&t.kind==='srt'));
- {const html=shown.map(t=>t.html).join(''),list=$('#media-list');if(list.dataset.html!==html){list.innerHTML=html;list.dataset.html=html}}  // unchanged pool: no rebuild, no image reloads
+ const shown=tiles.filter(t=>want==='all'||t.kind===want);
+ {const html=shown.map(t=>t.html).join(''),list=$('#media-list');if(list&&list.dataset.html!==html){list.innerHTML=html;list.dataset.html=html}}  // unchanged pool: no rebuild, no image reloads
  if($('#pool-empty'))$('#pool-empty').hidden=shown.length>0;
- if(reqPool)reqPool.hidden=shown.length===0;
+ if(reqPool)reqPool.hidden=true;
  // A quiet footer keeps narration and SRT timing visible without spending a
  // whole card on each: the same facts, one line.
  if($('#pool-foot')){
@@ -125,15 +123,18 @@ function renderMediaPool(){
  }
 }
 function renderEditor(){
- const isDoc=P?.edit_mode==='documentary';if(window.ensureDocTimeline)window.ensureDocTimeline();document.body.classList.toggle('documentary-workspace',isDoc);$('#documentary-button').hidden=!isDoc;$('#documentary-timeline-label').hidden=!isDoc;$('#documentary-prepare-timeline').hidden=!isDoc;$('#doc-source-track').hidden=!isDoc;$('#doc-source-label').hidden=!isDoc;
- const setupButton=$('#setup-button');if(setupButton){const editing=!!(P&&scenes().length);setupButton.textContent=editing?'Edit':'Setup';setupButton.title=editing?'Edit the current production files and settings':'Set up production files and settings';setupButton.setAttribute('aria-label',setupButton.title)}
+ const isDoc=P?.edit_mode==='documentary';if(window.ensureDocTimeline)window.ensureDocTimeline();document.body.classList.toggle('documentary-workspace',isDoc);$('#documentary-button').hidden=false;$('#documentary-button').textContent='Tools';$('#documentary-timeline-label').hidden=!isDoc;$('#documentary-prepare-timeline').hidden=!isDoc;$('#doc-source-track').hidden=!isDoc;$('#doc-source-label').hidden=!isDoc;
+ const setupButton=$('#setup-button');if(setupButton){setupButton.textContent='Edit';setupButton.title='Edit production files and settings';setupButton.setAttribute('aria-label',setupButton.title)}
+ const undoBtn=$('#timeline-undo-btn'),redoBtn=$('#timeline-redo-btn');
+ if(undoBtn)undoBtn.disabled=!P?.history?.can_undo;
+ if(redoBtn)redoBtn.disabled=!P?.history?.can_redo;
  const ss=scenes();if($('#frame-qc-button'))$('#frame-qc-button').hidden=!ss.length;selectedSlotIds=new Set([...selectedSlotIds].filter(id=>ss.some(s=>s.id===id)));// The header shows the production's own name and nothing else. The workspace type,
 // scene count and approval tally used to sit under it; they are gone, and the name
 // carries no "Documentary" suffix because that is a workspace, not a title.
 // The header shows the production's own name, and nothing else when there is no
 // production to name. "Storyboard editor" here read as though it were the name of a
 // project, which is exactly what the bar must never imply.
-$('#project-name').textContent=P?.title||'Untitled production';document.title=(P?.title||'Storyroom')+' · Timeline editor'; // Clicking a source opens it, so the pool carries that instruction on the list
+function shortTitle(t){const w=String(t||'').trim().split(/\s+/);return w.length>3?w.slice(0,3).join(' ')+'…':w.join(' ')||'Untitled production'}$('#project-name').textContent=P?shortTitle(P.title):'Untitled production';document.title=(P?.title||'Storyroom')+' · Timeline editor'; // Clicking a source opens it, so the pool carries that instruction on the list
  // itself. It used to be written through `.media-hint`, which matched the
  // footage-count line first and wiped that count on every render.
  const pool=$('#media-list');
@@ -167,15 +168,119 @@ function renderProgram(){
  const assigned=scenes().length&&assets().some(a=>a.id===scenes()[sceneIndex]?.asset_id);$('#monitor-empty').hidden=!!scenes().length&&(editorMaster||assigned);if(scenes().length&&!assigned&&!editorMaster)$('#monitor-empty').innerHTML=missingVisualHTML(scenes()[sceneIndex]);else if(!scenes().length){if(P?.script_reading?.status==='read'){const r=P.script_reading;$('#monitor-empty').innerHTML=`<strong>Script read · storyboard not built</strong><span>${r.shots} shots found. Captions, stills and other script instructions need attention before an accurate edit can be assembled.</span><button class="button secondary" onclick="createScriptDraft()" ${buildDisabled()}>Build review timeline</button><button class="button secondary" onclick="manage('brief');showScriptReading()">Review the shot plan</button>`}else if(P&&assets().some(a=>a.kind==='video')){const count=assets().filter(a=>a.kind==='video').length;$('#monitor-empty').innerHTML=`<strong>${count} source video${count===1?'':'s'} uploaded</strong><span>${P.srt?'Your storyboard has not been built yet.':'Your SRT has not been imported into this project, so there is no timeline yet.'} You can play the uploaded videos now.</span><button class="button secondary" onclick="openFirstSourceFile()">Play an uploaded video</button><button class="button secondary" onclick="manage('brief')">Open setup</button>`}else {const missing=(P?.source_match_report||[]).filter(x=>!['matched','selected'].includes(x.status));$('#monitor-empty').innerHTML=missing.length?`<strong>Storyboard waiting for footage links</strong><span>Script filenames need matching uploads: ${missing.map(x=>E(x.source_file)).join(', ')}. Your imported files are still here.</span><button class="button secondary" onclick="manage('brief')">Resolve script filenames</button>`:P?.srt?'<strong>Storyboard not built yet</strong><span>Your SRT is imported. Build the storyboard in Setup to place picture beats on the MP4 track.</span><button class="button secondary" onclick="manage(\'brief\')">Open production setup</button>':'<strong>Keep the editor. Start a new story.</strong><span>Import narration, SRT and case media from Setup.</span><button class="button secondary" onclick="newProduction()">＋ New production</button>';}}$('#preview-mode').textContent=P?.script_moving_only?'REVIEW PLAYBACK · NOT FINAL':P?.review_only_draft?'REVIEW DRAFT · NOT FINAL':editorMaster?(target===P?.preview?.url?'SMOOTH PREVIEW':'CONTINUOUS MASTER'):(['queued','running'].includes(P?.preview?.status)?`PREPARING SMOOTH PREVIEW ${Math.floor(P.preview.progress||0)}%`:'SOURCE PREVIEW');
 }
 function effectivePictureScale(scene){return Number(scene?.picture_scale??P?.picture_scale??100)}
+function effectivePicturePanY(scene){return Number(scene?.picture_pan_y??0)||0}
+function effectivePicturePanX(scene){return Number(scene?.picture_pan_x??0)||0}
 function selectedScenes(){return scenes().filter(s=>selectedSlotIds.has(s.id))}
+function computeSceneCssTransform(scene,scaleOverride=null,panYOverride=null,panXOverride=null){
+ const pct=Math.max(50,Math.min(250,Number(scaleOverride!=null?scaleOverride:effectivePictureScale(scene))||100));
+ const py=Math.max(-100,Math.min(100,Number(panYOverride!=null?panYOverride:effectivePicturePanY(scene))||0));
+ const px=Math.max(-100,Math.min(100,Number(panXOverride!=null?panXOverride:effectivePicturePanX(scene))||0));
+ if(Math.abs(pct-100)<0.01&&Math.abs(py)<0.05&&Math.abs(px)<0.05)return 'scale(1)';
+ return `translate3d(${(px*0.45).toFixed(2)}%,${(py*0.45).toFixed(2)}%,0) scale(${(pct/100).toFixed(4)})`;
+}
+window.effectivePictureScale=effectivePictureScale;
+window.effectivePicturePanY=effectivePicturePanY;
+window.effectivePicturePanX=effectivePicturePanX;
+window.computeSceneCssTransform=computeSceneCssTransform;
 function updatePictureScalePreview(){
- // In documentary mode the picture is a source <video> swapped per frame, so the
- // scale is shared with the timeline repaint (it would be wiped otherwise).
  if(P?.edit_mode==='documentary'&&typeof docApplyPictureScale==='function'){docApplyPictureScale();return}
- const scene=scenes()[sceneIndex],saved=effectivePictureScale(scene),desired=slotScalePreview?.ids.has(scene?.id)?slotScalePreview.value:saved;$('#picture-layer').style.transform=`scale(${editorMaster?desired/saved:desired/100})`}
+ const scene=scenes()[sceneIndex];if(!scene){$('#picture-layer').style.transform='scale(1)';return}
+ const hasPrev=slotScalePreview?.ids?.has(scene.id);
+ $('#picture-layer').style.transform=computeSceneCssTransform(
+  scene,
+  hasPrev&&slotScalePreview.value!=null?slotScalePreview.value:null,
+  hasPrev&&slotScalePreview.panY!=null?slotScalePreview.panY:null,
+  hasPrev&&slotScalePreview.panX!=null?slotScalePreview.panX:null
+ );
+}
 function syncPictureScale(){updatePictureScalePreview()}
-function previewSlotScale(value){const chosen=selectedScenes();if(!chosen.length)return;value=Math.max(100,Math.min(200,Math.round(Number(value)||100)));slotScalePreview={ids:new Set(chosen.map(s=>s.id)),value};for(const id of ['#slot-scale-range','#slot-scale-number']){const node=$(id);if(node)node.value=value}updatePictureScalePreview()}
-async function saveSlotScale(value){const chosen=selectedScenes();if(!P||!chosen.length||pictureScaleSaving)return;const live=P.edit_mode==='documentary';/* a documentary applies scale live while it keeps playing */if(!live){if(!leave()){slotScalePreview=null;syncPictureScale();renderInspector();return}pauseEditor()}const id=P.id,ids=chosen.map(s=>s.id);value=value===null?null:Math.max(100,Math.min(200,Math.round(Number(value)||100)));if(value!==null)previewSlotScale(value);pictureScaleSaving=true;for(const x of ['#slot-scale-range','#slot-scale-number'])if($(x))$(x).disabled=true;renderExport();try{const updated=await api(`/api/projects/${id}/scenes/picture-scale?compact=1`,'PATCH',{scene_ids:ids,picture_scale:value});if(P?.id!==id)return;P.updated=updated.updated;for(const row of updated.scenes||[]){const scene=P.scenes.find(s=>s.id===row.id);if(scene){if(row.picture_scale==null)delete scene.picture_scale;else scene.picture_scale=row.picture_scale}}slotScalePreview=null;syncPictureScale();const status=$('#scene-save-status');if(status)status.textContent='Scale saved · No rebuild needed'}catch(e){slotScalePreview=null;toast(e.message)}finally{pictureScaleSaving=false;syncPictureScale();renderExport()}}
+function previewSlotScale(value){
+ const chosen=selectedScenes();if(!chosen.length)return;
+ value=Math.max(50,Math.min(250,Math.round(Number(value)||100)));
+ const prevY=slotScalePreview?.panY??effectivePicturePanY(chosen[0]);
+ const prevX=slotScalePreview?.panX??effectivePicturePanX(chosen[0]);
+ slotScalePreview={ids:new Set(chosen.map(s=>s.id)),value,panY:prevY,panX:prevX};
+ for(const id of ['#slot-scale-range','#slot-scale-number']){const node=$(id);if(node)node.value=value}
+ updatePictureScalePreview();
+}
+function previewSlotPan(panY,panX=null){
+ const chosen=selectedScenes();if(!chosen.length)return;
+ const ny=Math.max(-100,Math.min(100,Math.round(Number(panY)||0)));
+ const nx=panX!==null?Math.max(-100,Math.min(100,Math.round(Number(panX)||0))):(slotScalePreview?.panX??effectivePicturePanX(chosen[0]));
+ const val=slotScalePreview?.value??effectivePictureScale(chosen[0]);
+ slotScalePreview={ids:new Set(chosen.map(s=>s.id)),value:val,panY:ny,panX:nx};
+ for(const id of ['#slot-pany-range','#slot-pany-number']){const node=$(id);if(node)node.value=ny}
+ updatePictureScalePreview();
+}
+window.previewSlotPan=previewSlotPan;
+async function saveSlotFramePatch(patchPayload){
+ const chosen=selectedScenes();if(!P||!chosen.length||pictureScaleSaving)return;
+ const live=P.edit_mode==='documentary';
+ if(!live){if(!leave()){slotScalePreview=null;syncPictureScale();renderInspector();return}pauseEditor()}
+ const id=P.id,ids=chosen.map(s=>s.id);
+ pictureScaleSaving=true;
+ renderExport();
+ try{
+  const updated=await api(`/api/projects/${id}/scenes/picture-scale?compact=1`,'PATCH',{scene_ids:ids,...patchPayload});
+  if(P?.id!==id)return;
+  P.updated=updated.updated;
+  for(const row of updated.scenes||[]){
+   const scene=P.scenes.find(s=>s.id===row.id);
+   if(scene){
+    if(row.picture_scale==null)delete scene.picture_scale;else scene.picture_scale=row.picture_scale;
+    if(row.picture_pan_y==null)delete scene.picture_pan_y;else scene.picture_pan_y=row.picture_pan_y;
+    if(row.picture_pan_x==null)delete scene.picture_pan_x;else scene.picture_pan_x=row.picture_pan_x;
+   }
+  }
+  // Keep schedule cache in sync immediately so documentary playback preserves the new scale/pan
+  if(typeof docScheduleCache==='object'&&docScheduleCache){
+   for(const v of docScheduleCache.values()){
+    for(const ev of (v?.events||[])){
+     if(ids.includes(ev.scene_id)){
+      const sc=P.scenes.find(s=>s.id===ev.scene_id);
+      if(sc){ev.picture_scale=effectivePictureScale(sc);ev.picture_pan_y=effectivePicturePanY(sc);ev.picture_pan_x=effectivePicturePanX(sc)}
+     }
+    }
+   }
+  }
+  slotScalePreview=null;syncPictureScale();
+  const undoBtn=$('#timeline-undo-btn');if(undoBtn)undoBtn.disabled=false;
+  const status=$('#scene-save-status');if(status)status.textContent='Framing saved · Applied to selected clip(s) only';
+ }catch(e){slotScalePreview=null;toast(e.message)}
+ finally{pictureScaleSaving=false;syncPictureScale();renderExport();renderInspector(true)}
+}
+window.saveSlotFramePatch=saveSlotFramePatch;
+async function saveSlotScale(value){
+ value=value===null?null:Math.max(50,Math.min(250,Math.round(Number(value)||100)));
+ if(value!==null)previewSlotScale(value);
+ return saveSlotFramePatch({picture_scale:value});
+}
+async function saveSlotPanY(panY){
+ const v=panY===null?null:Math.max(-100,Math.min(100,Math.round(Number(panY)||0)));
+ if(v!==null)previewSlotPan(v);
+ return saveSlotFramePatch({picture_pan_y:v});
+}
+window.saveSlotPanY=saveSlotPanY;
+window.balanceSelectedFrameMiddle=function(){
+ previewSlotPan(0,0);
+ return saveSlotFramePatch({picture_pan_y:0,picture_pan_x:0});
+};
+window.resetSelectedFraming=function(){
+ slotScalePreview=null;
+ return saveSlotFramePatch({picture_scale:null,picture_pan_y:null,picture_pan_x:null});
+};
+window.editorUndoRedo=async function(direction){
+ if(!P?.id)return;
+ try{
+  const res=await api(`/api/projects/${P.id}/undo-redo`,'POST',{direction});
+  if(res.project){
+   P=res.project;
+   if(typeof docTrackCache==='object'&&docTrackCache)docTrackCache={};
+   renderEditor();
+   toast(direction==='undo'?'Undone.':'Redone.');
+  }
+ }catch(e){toast(e.message)}
+};
 function clearPreparedSource(){
  prepareToken++;preparedScene='';preparedReady=false;nextSourceNode.pause();
  nextSourceNode.onloadedmetadata=nextSourceNode.onseeked=nextSourceNode.onloadeddata=nextSourceNode.onerror=null;
@@ -260,7 +365,47 @@ function showSource(i,t){
 
 function applyImageMotion(s,elapsed){const m=s.motion_plan;if(!m)return;const p=Math.max(0,Math.min(1,elapsed/m.duration_s)),q=m.easing==='linear'?p:m.easing==='quick_settle'?(p<.08?p*p/.1472:p>.92?1-(1-p)*(1-p)/.1472:(p-.04)/.92):m.easing==='sine'?.5-.5*Math.cos(Math.PI*p):m.easing==='smootherstep'?p*p*p*(p*(p*6-15)+10):p*p*(3-2*p);const z=m.zoom_start+(m.zoom_end-m.zoom_start)*q,x=m.x_start+(m.x_end-m.x_start)*q,y=m.y_start+(m.y_end-m.y_start)*q;imageNode.style.transform=`translate(${(.5-x)*(z-1)*100}%,${(.5-y)*(z-1)*100}%) scale(${z})`}
 let lastBackdropDraw=0;
-function drawBackdrop(){if(editorMaster||(imageNode.hidden&&!sourceReady))return;const node=imageNode.hidden?sourceNode:imageNode,w=node.videoWidth||node.naturalWidth,h=node.videoHeight||node.naturalHeight;if(!w||!h)return;const now=performance.now();if(now-lastBackdropDraw<100)return;lastBackdropDraw=now;const c=$('#blur-backdrop'),scale=Math.max(c.width/w,c.height/h);try{c.getContext('2d').drawImage(node,(c.width-w*scale)/2,(c.height-h*scale)/2,w*scale,h*scale)}catch{}}
+function _activeMonitorVisualNode(){
+ const mg=document.getElementById('mg-program-video');
+ if(mg&&mg.style.display==='block'&&mg.readyState>=2&&mg.videoWidth>0)return mg;
+ if(typeof nextSourceNode!=='undefined'&&nextSourceNode&&nextSourceNode.classList.contains('is-active')&&nextSourceNode.readyState>=2)return nextSourceNode;
+ if(imageNode&&!imageNode.hidden&&imageNode.naturalWidth>0)return imageNode;
+ if(sourceNode&&sourceNode.classList.contains('is-active')&&sourceNode.readyState>=2&&sourceNode.videoWidth>0)return sourceNode;
+ if(masterNode&&masterNode.classList.contains('is-active')&&masterNode.readyState>=2&&masterNode.videoWidth>0){
+  // If masterNode is already rendered in vertical 9:16, it contains its own portrait fill.
+  if(P?.format==='portrait'&&masterNode.videoHeight>masterNode.videoWidth)return null;
+  return masterNode;
+ }
+ return null;
+}
+function drawBackdrop(force){
+ const c=$('#blur-backdrop');if(!c)return;
+ const isPortrait=P?.format==='portrait';
+ const blurOn=isPortrait?(P?.portrait_blur!==false):((P?.image_layout||'blur_fill')==='blur_fill'&&!editorMaster&&!imageNode?.hidden);
+ if(!blurOn){c.hidden=true;return}
+ const node=_activeMonitorVisualNode();
+ if(!node){if(!isPortrait)c.hidden=true;return}
+ const w=node.videoWidth||node.naturalWidth,h=node.videoHeight||node.naturalHeight;
+ if(!w||!h)return;
+ const now=performance.now();
+ if(!force&&now-lastBackdropDraw<(isPortrait?34:100))return;
+ lastBackdropDraw=now;
+ const targetW=isPortrait?360:960,targetH=isPortrait?640:540;
+ if(c.width!==targetW||c.height!==targetH){c.width=targetW;c.height=targetH}
+ c.hidden=false;
+ const scale=Math.max(c.width/w,c.height/h);
+ try{c.getContext('2d').drawImage(node,(c.width-w*scale)/2,(c.height-h*scale)/2,w*scale,h*scale)}catch{}
+}
+(function _bindPortraitBackdropLoop(){
+ let raf=0;
+ function step(){
+  if(P?.format==='portrait'&&P?.portrait_blur!==false){drawBackdrop(false)}
+  raf=requestAnimationFrame(step);
+ }
+ if(typeof requestAnimationFrame==='function')raf=requestAnimationFrame(step);
+ document.addEventListener('seeked',()=>drawBackdrop(true),true);
+ document.addEventListener('loadeddata',()=>drawBackdrop(true),true);
+})();
 // Correct known UTF-8 decoding artifacts for display only; never rewrite uploaded text.
 let captionMeasureKey='';const captionMeasureCanvas=document.createElement('canvas');
 function captionLook(){
@@ -319,7 +464,7 @@ function findActiveIntervalIndex(rows,time,startKey='start_ms',endKey='end_ms'){
 }
 function updatePosition(){if(P?.edit_mode==='documentary'){docUpdatePosition();return}updatePictureScalePreview();const t=editorTime();
 
- const readout=$('#source-clock');if(readout){const current=scenes()[sceneIndex],asset=assets().find(a=>a.id===current?.asset_id);readout.textContent=asset?.kind==='video'?(sourceReady?'Actual player source: '+sourceNode.currentTime.toFixed(3)+'s':'Seeking to the saved source interval…'):'Still candidate; image identity not automatically verified.'}setTimecode(fmt(t),fmt(totalTime()));movePlayhead(t*timelineZoom);setPlayheadAria(t,totalTime());const blocks=P?.srt?.blocks||[],index=findActiveIntervalIndex(blocks,t*1000),captions=P?.caption_phrases||[],cueIndex=findActiveIntervalIndex(captions,t*1000),cue=cueIndex>=0?captions[cueIndex]:null,overlay=$('#editor-captions');overlay.classList.toggle('captions-off',!editorCC||!cue||(editorMaster&&P?.render?.url===masterUrl&&P?.render?.options?.srt_subtitles));if(index!==activeSRT){document.querySelector('.caption-block.active')?.classList.remove('active');document.querySelector(`.caption-block[data-caption-index="${index}"]`)?.classList.add('active');activeSRT=index}fitSrtCaption(cue);if(cue){const fade=Math.min(.12,(cue.end_ms-cue.start_ms)/4000);overlay.style.opacity=fade?String(Math.max(0,Math.min(1,(t-cue.start_ms/1000)/fade,(cue.end_ms/1000-t)/fade))):'1'}}
+ const readout=$('#source-clock');if(readout){const current=scenes()[sceneIndex],asset=assets().find(a=>a.id===current?.asset_id);readout.textContent=asset?.kind==='video'?(sourceReady?'Actual player source: '+sourceNode.currentTime.toFixed(3)+'s':'Seeking to the saved source interval…'):'Still candidate; image identity not automatically verified.'}setTimecode(fmt(t),fmt(totalTime()));movePlayhead(t*timelineZoom);setPlayheadAria(t,totalTime());const blocks=P?.srt?.blocks||[],index=findActiveIntervalIndex(blocks,t*1000),captions=P?.caption_phrases||[],cueIndex=findActiveIntervalIndex(captions,t*1000),mgHides=typeof mgHidesCaptionsAt==='function'&&mgHidesCaptionsAt(t),cue=cueIndex>=0&&!mgHides?captions[cueIndex]:null,overlay=$('#editor-captions');overlay.classList.toggle('captions-off',!editorCC||!cue||(editorMaster&&P?.render?.url===masterUrl&&P?.render?.options?.srt_subtitles));if(index!==activeSRT){document.querySelector('.caption-block.active')?.classList.remove('active');document.querySelector(`.caption-block[data-caption-index="${index}"]`)?.classList.add('active');activeSRT=index}fitSrtCaption(cue);if(cue){const fade=Math.min(.12,(cue.end_ms-cue.start_ms)/4000);overlay.style.opacity=fade?String(Math.max(0,Math.min(1,(t-cue.start_ms/1000)/fade,(cue.end_ms/1000-t)/fade))):'1'}if(typeof mgSyncMonitor==='function')mgSyncMonitor(t,editorPlaying,'narration',false)}
 function renderTimeline(){
  if(P?.edit_mode==='documentary'){clipNodesByScene=new Map();lastMarkedSceneIds=null;docRenderTimeline();return}
  activeSRT=-1;const ss=scenes(),duration=Math.max(totalTime(),Number(P?.voiceover?.duration)||0,(P?.srt?.blocks||[]).at(-1)?.end_ms/1000||0),width=Math.max(duration*timelineZoom,$('#timeline-scroll').clientWidth-2,600);$('#timeline-content').style.width=width+'px';$('#track-legend').textContent='';
@@ -425,7 +570,7 @@ function applyCaptionPreset(){
  installCaptionFonts();
  const look=captionLook();
  const pos=(captionCatalogue.positions||[]).find(x=>x.key===(P?.caption_position||'bottom'))||{css:''};
- overlay.setAttribute('style','left:4%;right:4%;line-height:1.35;font-size:inherit;text-shadow:none;'+pos.css);
+  overlay.setAttribute('style','left:4%;right:4%;line-height:1.35;font-size:inherit;text-shadow:none;text-align:center;'+pos.css);
  textNode.setAttribute('style',(look?.css||'')+'display:inline-block;max-width:100%;white-space:nowrap;');
  captionMeasureKey='';
 }
@@ -541,7 +686,9 @@ async function autoSuggestTransitions(){
 }
 window.autoSuggestTransitions=autoSuggestTransitions;
 
-function renderInspector(force=false){const s=scenes()[sceneIndex];
+function renderInspector(force=false){
+ if(typeof window.mgRenderIndividualInspectorIfActive==='function'&&window.mgRenderIndividualInspectorIfActive())return;
+ const s=scenes()[sceneIndex];
  if(P?.edit_mode==='documentary'&&editorPlaying&&!force){$('#shot-number').textContent=s?(s.plan_row?.shot_id||'SRT '+s.srt_blocks.join('–')):'—';return}
  // Nothing here explains itself. A field says what it holds, a notice says what is
  // wrong, and everything else was removed: the inspector is a control surface, not a
@@ -669,7 +816,13 @@ async function saveDocVolume(key, raw){
   // Send only the fader that moved. Sending all three overwrote the music level
   // with the last value that happened to be in memory, which is how moving the
   // narration fader could quietly reset the bed.
-  const keyName = {narration:'narration_percent', clip:'clip_percent', music:'volume_percent'}[key];
+  const keyName = {
+    narration:'narration_percent', clip:'clip_percent', music:'volume_percent',
+    narration_fade_in:'narration_fade_in', narration_fade_out:'narration_fade_out',
+    clip_fade_in:'clip_fade_in', clip_fade_out:'clip_fade_out',
+    music_fade_in:'music_fade_in', music_fade_out:'music_fade_out'
+  }[key];
+  if(!keyName) return;
   const body = {[keyName]: key==='music' ? Math.max(1, Math.round(value)) : Math.round(value)};
   try{
     // The reply is the audio settings, not the production. Storing it as the project
@@ -806,7 +959,7 @@ function renderExport(){
  button.disabled=!P;
  button.dataset.mode='page';
  if(s.busy){
-  button.textContent=`Rendering ${Math.round(Number(s.r.progress)||0)}%`;
+  button.textContent=`Exporting ${Math.round(Number(s.r.progress)||0)}%`;
   button.dataset.mode='progress';
   button.title='Open the export page to follow this export or cancel it';
  }else if(s.downloading){
@@ -814,14 +967,14 @@ function renderExport(){
   button.dataset.mode='download';
   button.title='Download the finished MP4';
  }else if(s.failed){
-  button.textContent='Render stopped';
+  button.textContent='Export';
   button.dataset.mode='error';
   button.title='The last export stopped. Open the export page for the reason.';
  }else if(s.stale){
-  button.textContent='Render again';
-  button.title='The timeline changed since the last MP4. Render again to include it.';
+  button.textContent='Export';
+  button.title='The timeline changed since the last MP4. Export again to include it.';
  }else{
-  button.textContent='Render MP4';
+  button.textContent='Export';
   button.title='Open the export page and render a clean MP4';
  }
 }
@@ -849,28 +1002,30 @@ function openRenderPage(){
  const dialog=$('#render-dialog');renderRenderPage();if(!dialog.open)dialog.showModal();
 }
 function closeRenderPage(){const dialog=$('#render-dialog');if(dialog?.open)dialog.close()}
+function openCtaSettings(){
+ if(!P){toast('Open or create a production first.');return}
+ window.switchLeftBrowserTab('cta');
+}
 function renderRenderPage(){
  const box=$('#render-page-body');if(!box)return;
  const r=P?.render||{},doc=P?.edit_mode==='documentary',busy=['running','queued'].includes(r.status);
  const ready=!busy&&(doc?!!P?.documentary_beat_review:!!scenes().length)&&!pictureScaleSaving;
- const stage=r.output&&!isCurrentRender(r)&&!busy?'New edits — render again':r.stage||'Not rendered yet';
- const detail=r.error?'The last export needs attention. Details are below.':r.detail||(doc?'Narration and sound bites are mixed; the fade is omitted.':'Clean MP4 with the combined tracks.');
  const actions=doc
-  ?`<button type="button" class="button primary" ${ready?'':'disabled'} onclick="renderFromEditor()">Render documentary MP4</button>`
-  :`<button type="button" class="button primary" ${ready?'':'disabled'} onclick="renderFromEditor()">Render review MP4</button><button type="button" class="button" ${!P.validation?.can_export||busy?'disabled':''} onclick="startExport(true)">Render final MP4</button>`;
- const previous=r.url&&!isCurrentRender(r)?`<div class="notice warn"><strong>Previous MP4 — not current</strong><p>This file does not include your latest edits. Render again to include them.</p><video controls class="reference-video" src="${r.url}"></video><a class="download" href="${r.url}?download=1">↓ Download previous MP4</a></div>`:'';
- const current=r.url&&isCurrentRender(r)?`<div class="notice"><strong>Current MP4</strong><video controls class="reference-video" src="${r.url}"></video><a class="download" href="${r.url}?download=1">↓ Download current MP4</a> <a class="download" href="${r.url.replace(/\.mp4$/,'.srt')}?download=1">↓ Separate SRT</a></div>`:'';
+  ?`<button type="button" class="button primary" ${ready?'':'disabled'} onclick="renderFromEditor()">Export MP4</button>`
+  :`<button type="button" class="button primary" ${ready?'':'disabled'} onclick="renderFromEditor()">Export MP4</button>`;
  box.innerHTML=`
- <section class="card"><h3>Resolution</h3>${resolutionHTML()}</section>
- <section class="card"><h3>Subtitles</h3>${doc?`
-   <label class="check-label"><input id="burn-srt-subtitles" type="checkbox" ${burnSrtOnExport?'checked':''} onchange="setBurnSrtOnExport(this.checked)"> Burn SRT subtitles permanently into the MP4</label>
-   <p class="small">Off by default. Your original SRT remains unchanged and can still be downloaded separately. Use the CC button below the monitor to preview captions without burning them into the video.</p>
-   <details class="subtitles-advanced"><summary>Optional on-screen script labels</summary><label class="check-label"><input id="burn-on-screen-captions" type="checkbox" ${P?.burn_captions===true?'checked':''} onchange="setBurnCaptions(this.checked)"> Burn explicit production-script on-screen labels</label><p class="small">Off by default; avoid showing duplicate narration subtitles. This option is for intentional lower thirds and source labels, not automatically transcribing every sentence.</p></details>`:
-  `<label class="check-label"><input type="checkbox" id="burn-script-captions" ${exportScriptCaptions?'checked':''} onchange="setScriptCaptionExport(this.checked)"> Burn explicitly authored on-screen labels</label><label class="check-label"><input id="burn-srt-subtitles" type="checkbox" ${burnSrtOnExport?'checked':''} onchange="setBurnSrtOnExport(this.checked)"> Burn SRT subtitles into MP4</label>`}</section>
- ${doc?`<section class="card"><h3>Opening and closing</h3><label class="check-label"><input id="doc-fade-enabled" type="checkbox" ${(P?.documentary_fades?.enabled!==false)?'checked':''} onchange="setDocumentaryFades({enabled:this.checked})"> Follow the production script's opening/closing fade</label><p class="small">This setting affects picture fades only; transitions between scenes are chosen in the Transitions panel.</p></section>`:''}
- <section class="card"><h3>Export status</h3><p><strong>${E(stage)}</strong></p><p class="small">${E(detail)}</p><progress max="100" value="${Number(r.progress)||0}"></progress><p class="small">${Math.round(Number(r.progress)||0)}%</p>${r.status==='error'?`<div class="notice error">Export could not finish. The production is intact.</div><details><summary>Technical details</summary><pre style="white-space:pre-wrap;word-break:break-word;font-size:10px">${E(r.error)}</pre></details>${doc?'':'<button type="button" onclick="documentaryRetry()">Retry</button>'}`:''}${busy?'<button type="button" onclick="cancelExport()">Cancel export</button>':''}${current}${previous}</section>
- <section class="card"><h3>Checks &amp; files</h3><p><button type="button" class="text-button" onclick="closeRenderPage();manage('delivery')">Open review / export checks</button></p>${doc?'<p><a class="download" href="/api/projects/'+P.id+'/coverage-summary">↓ Download coverage summary</a></p>':''}</section>
- <div class="actionbar">${actions}</div>`;
+ <section class="card"><h3>Export MP4</h3>
+   <label style="display:block;margin-bottom:8px">File name<input type="text" id="export-file-name" value="${P?.title||'production'}" placeholder="Enter file name" style="width:100%;padding:7px;border:1px solid #343f4c;background:#0e131a;color:#dce4ee;border-radius:4px;margin-top:4px"></label>
+   <label style="display:block;margin-bottom:8px">Save to folder<input type="text" id="export-folder" value="${P?.size||'1080p'}" placeholder="Choose download folder" readonly style="width:100%;padding:7px;border:1px solid #343f4c;background:#0e131a;color:#aeb9c9;border-radius:4px;margin-top:4px;cursor:pointer" onclick="document.getElementById('export-folder-picker').click()"><input type="file" id="export-folder-picker" webkitdirectory directory multiple hidden onchange="document.getElementById('export-folder').value=Array.from(this.files||[]).map(f=>f.webkitRelativePath||f.name).slice(0,1).join('/')||this.value"></label>
+   <label style="display:block;margin-bottom:8px">Resolution<select id="export-resolution" style="width:100%;padding:7px;border:1px solid #343f4c;background:#0e131a;color:#dce4ee;border-radius:4px;margin-top:4px">
+     <option value="1080p" ${P?.size==='1080p'||!P?.size?'selected':''}>1080p Full HD</option>
+     <option value="2k" ${P?.size==='2k'?'selected':''}>2K QHD</option>
+     <option value="4k" ${P?.size==='4k'?'selected':''}>4K UHD</option>
+   </select></label>
+   <p class="small" style="margin-top:8px">MP4 · H.264 · AAC audio · ${doc?'Documentary':'Review'} export</p>
+ </section>
+ <section class="card"><h3>Status</h3><p><strong>${busy?(r.status==='running'?'Exporting…':'Queued'):'Ready to export'}</strong></p><p class="small">${r.error?r.error:'Your production is intact. Click Export MP4 to begin.'}</p><progress max="100" value="${Number(r.progress)||0}"></progress><p class="small">${Math.round(Number(r.progress)||0)}%</p>${busy?'<button type="button" onclick="cancelExport()">Cancel export</button>':''}${r.url?`<a class="download" href="${r.url}?download=1" style="margin-top:8px">↓ Download MP4</a>`:''}</section>
+ <div class="actionbar">${actions}<button type="button" onclick="closeRenderPage()" style="margin-left:8px">Cancel</button></div>`;
 }
 function documentaryRetry(){if(!P)return;toast('Press Render MP4 (top right) to try the export again.')}
 
@@ -952,7 +1107,7 @@ async function renderFromEditor(){
  }
  if(P.validation?.errors?.length){manage('delivery');await openStrictCutCheck(null);return}await startExport(false)
 }
-function inspectAsset(id){if(!leave())return;if((P?.script_moving_only||!scenes().length)&&assets().find(a=>a.id===id)?.kind==='video'){openSourceFile(id);return}const found=scenes().findIndex(s=>s.asset_id===id);if(found>=0){selectEditorScene(found);toast('Selected the first timeline scene using this asset.')}else manage('brief')}
+function inspectAsset(id){if(!leave())return;if(typeof window.selectMediaPoolAsset==='function'){window.selectMediaPoolAsset(id);return}const found=scenes().findIndex(s=>s.asset_id===id);if(found>=0){selectEditorScene(found)}}
 function openFirstSourceFile(){const asset=assets().find(a=>a.kind==='video');if(asset)openSourceFile(asset.id);else toast('No source video is available.') }
 function openSourceFile(id){
  const asset=assets().find(a=>a.id===id);if(!asset||asset.kind!=='video'){toast('This source video is unavailable.');return}
@@ -960,12 +1115,26 @@ function openSourceFile(id){
 }
 function closeSourceFile(){const dialog=$('#source-file-dialog'),video=$('#source-file-video');video.pause();video.removeAttribute('src');video.load();if(dialog.open)dialog.close()}
 $('#source-file-dialog').addEventListener('cancel',event=>{event.preventDefault();closeSourceFile()});
-function selectEditorScene(i,event){if(P?.edit_mode==='documentary'){docSelectScene(i,event);return}if(!scenes().length)return;if(suppressClipClick){suppressClipClick=false;return}if(!leave())return;pauseEditor();i=Math.max(0,Math.min(scenes().length-1,i));const id=scenes()[i].id;if(event&&(event.ctrlKey||event.metaKey)){if(selectedSlotIds.has(id))selectedSlotIds.delete(id);else selectedSlotIds.add(id)}else selectedSlotIds=new Set([id]);selectionExplicitlyEmpty=!selectedSlotIds.size;slotScalePreview=null;sceneIndex=i;sourceScene='';seekEditor(scenes()[sceneIndex].frame_in/30,false);renderInspector();markSelected();syncPictureScale()}
-function cacheClipNodes(){const byScene=new Map(),rows=scenes();for(const node of videoTrack.querySelectorAll('.shot-clip')){const id=rows[Number(node.dataset.scene)]?.id;if(!id)continue;let nodes=byScene.get(id);if(!nodes){nodes=[];byScene.set(id,nodes)}nodes.push(node);const active=selectedSlotIds.has(id);if(node.classList.contains('selected')!==active)node.classList.toggle('selected',active);const pressed=String(active);if(node.getAttribute('aria-pressed')!==pressed)node.setAttribute('aria-pressed',pressed)}clipNodesByScene=byScene;lastMarkedSceneIds=new Set(selectedSlotIds);if(marquee?.active){marquee.rows=rows;marquee.index=buildMarqueeIntervalIndex(rows);marquee.range={};marquee.clipNodes=Array.from(videoTrack.querySelectorAll('.shot-clip'));marquee.sceneIndexById=new Map(rows.map((scene,i)=>[scene.id,i]))}updateSelectAllButton()}
+function selectEditorScene(i,event){window.mgCloseIndividualInspector?.(true);window.setInspectorContext?.('shot');if(P?.edit_mode==='documentary'){docSelectScene(i,event);return}if(!scenes().length)return;if(suppressClipClick){suppressClipClick=false;return}if(!leave())return;pauseEditor();i=Math.max(0,Math.min(scenes().length-1,i));const id=scenes()[i].id;if(event&&(event.ctrlKey||event.metaKey)){if(selectedSlotIds.has(id))selectedSlotIds.delete(id);else selectedSlotIds.add(id)}else selectedSlotIds=new Set([id]);selectionExplicitlyEmpty=!selectedSlotIds.size;slotScalePreview=null;sceneIndex=i;sourceScene='';seekEditor(scenes()[sceneIndex].frame_in/30,false);renderInspector();markSelected();syncPictureScale()}
+function cacheClipNodes(){const byScene=new Map(),rows=scenes();for(const node of videoTrack.querySelectorAll('.shot-clip')){const id=rows[Number(node.dataset.scene)]?.id;if(!id)continue;let nodes=byScene.get(id);if(!nodes){nodes=[];byScene.set(id,nodes)}nodes.push(node);const active=selectedSlotIds.has(id);if(node.classList.contains('selected')!==active)node.classList.toggle('selected',active);const pressed=String(active);if(node.getAttribute('aria-pressed')!==pressed)node.setAttribute('aria-pressed',pressed)}clipNodesByScene=byScene;lastMarkedSceneIds=new Set(selectedSlotIds);updateSelectAllButton()}
 function markSelected(updateControls=true){if(!lastMarkedSceneIds){cacheClipNodes();return}const changed=new Set();for(const id of lastMarkedSceneIds)if(!selectedSlotIds.has(id))changed.add(id);for(const id of selectedSlotIds)if(!lastMarkedSceneIds.has(id))changed.add(id);if(changed.size){for(const id of changed){const active=selectedSlotIds.has(id);for(const node of clipNodesByScene.get(id)||[]){if(node.classList.contains('selected')!==active)node.classList.toggle('selected',active);const pressed=String(active);if(node.getAttribute('aria-pressed')!==pressed)node.setAttribute('aria-pressed',pressed)}}lastMarkedSceneIds=new Set(selectedSlotIds)}if(updateControls&&typeof updateSelectAllButton==='function')updateSelectAllButton()}
 function videoSlotIds(){const video=new Set(assets().filter(a=>a.kind==='video').map(a=>a.id));return new Set(scenes().filter(s=>video.has(s.asset_id)).map(s=>s.id))}
 function selectAllVideoSlots(){if(!P||!leave())return;if(P.edit_mode!=='documentary')pauseEditor();const all=videoSlotIds(),already=all.size>0&&[...all].every(id=>selectedSlotIds.has(id));selectedSlotIds=already?new Set():all;selectionExplicitlyEmpty=!selectedSlotIds.size;slotScalePreview=null;markSelected();renderInspector();syncPictureScale();updateSelectAllButton();toast(already?'Selection cleared.':`${selectedSlotIds.size} MP4 slot(s) selected.`)}
-function updateSelectAllButton(){const b=$('#select-all-video');if(!b)return;const all=videoSlotIds(),all_on=all.size>0&&[...all].every(id=>selectedSlotIds.has(id));b.textContent=all_on?'Deselect all MP4':'Select all MP4';b.setAttribute('aria-pressed',String(all_on));b.title=all_on?'Clear the current selection':'Select every slot that uses MP4 footage'}
+function updateSelectAllButton(){
+ const undoBtn=$('#timeline-undo-btn'),redoBtn=$('#timeline-redo-btn');
+ if(undoBtn)undoBtn.disabled=!P?.history?.can_undo;
+ if(redoBtn)redoBtn.disabled=!P?.history?.can_redo;
+ const b=$('#select-all-video');if(!b)return;const all=videoSlotIds(),all_on=all.size>0&&[...all].every(id=>selectedSlotIds.has(id));b.textContent=all_on?'Deselect all MP4':'Select all MP4';b.setAttribute('aria-pressed',String(all_on));b.title=all_on?'Clear the current selection':'Select every slot that uses MP4 footage'}
+$('#timeline-undo-btn')?.addEventListener('click',()=>window.editorUndoRedo?.('undo'));
+$('#timeline-redo-btn')?.addEventListener('click',()=>window.editorUndoRedo?.('redo'));
+document.addEventListener('keydown',e=>{
+ if(e.target?.closest?.('input,textarea,select,[contenteditable="true"]'))return;
+ if((e.ctrlKey||e.metaKey)&&!e.altKey){
+  const k=e.key.toLowerCase();
+  if(k==='z'&&!e.shiftKey){e.preventDefault();window.editorUndoRedo?.('undo');return}
+  if(k==='y'||(k==='z'&&e.shiftKey)){e.preventDefault();window.editorUndoRedo?.('redo');return}
+ }
+});
 function seekEditor(t,select=true){if(P?.edit_mode==='documentary'){docSeekTimeline(t,select);return}if(!scenes().length)return;t=Math.max(0,Math.min(totalTime()-.001,t));if(select&&!leave())return;const previousScene=sceneIndex,was=editorPlaying;pauseEditor();clockBase=t;clockAt=performance.now();if(editorMaster){masterSeekToken++;try{masterNode.currentTime=t}catch{}}else if(P?.voiceover){try{narrNode.currentTime=t}catch{}}if(select){const i=findActiveIntervalIndex(scenes(),frameAt(t),'frame_in','frame_out');if(i>=0)sceneIndex=i}sourceScene='';if(!editorMaster)showSource(sceneIndex,t);if(sceneIndex!==previousScene){renderInspector();markSelected()}updatePosition();requestEditorTick();if(was)playEditor()}
 // The transport shows the playhead in one colour and the programme length in
 // another, like a deck: current / total. Both come from the same clock.
@@ -1017,7 +1186,36 @@ function syncAspectChip(){const chip=$('#aspect-toggle');if(!chip)return;const s
 function aspectMenuOpen(){const m=$('#aspect-menu');return !!m&&!m.hidden}
 function closeAspectMenu(){const m=$('#aspect-menu'),b=$('#aspect-toggle');if(m)m.hidden=true;if(b)b.setAttribute('aria-expanded','false')}
 function buildAspectMenu(){const m=$('#aspect-menu');if(!m)return;
- m.innerHTML=ASPECT_ORDER.map(k=>`<button type="button" role="option" aria-selected="${P?.format===k}" data-format="${k}" class="${P?.format===k?'current':''}" onclick="chooseAspect('${k}')"><span class="aspect-size">${ASPECT_LABEL[k]}</span><span class="aspect-name">${ASPECT_NAME[k]}</span><span class="aspect-tick">${P?.format===k?'✓':''}</span></button>`).join('')}
+ const blurOn=P?.portrait_blur!==false;
+ m.innerHTML=ASPECT_ORDER.map(k=>{
+  const toggle=k==='portrait'?`<span role="switch" tabindex="0" aria-checked="${blurOn}" class="portrait-blur-toggle${blurOn?' is-on':''}" onclick="togglePortraitBlur(event)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();togglePortraitBlur(event)}">${blurOn?'ON':'OFF'}</span>`:'<span></span>';
+  return `<button type="button" role="option" aria-selected="${P?.format===k}" data-format="${k}" class="${P?.format===k?'current':''}" onclick="chooseAspect('${k}')"><span class="aspect-size">${ASPECT_LABEL[k]}</span><span class="aspect-name">${ASPECT_NAME[k]}</span>${toggle}<span class="aspect-tick">${P?.format===k?'✓':''}</span></button>`;
+ }).join('')}
+async function togglePortraitBlur(event){
+ if(event){event.stopPropagation();event.preventDefault()}
+ if(!P)return;
+ const prev=P.portrait_blur!==false;
+ const next=!prev;
+ P.portrait_blur=next;
+ if(P.output)P.output.portrait_blur=next;
+ buildAspectMenu();
+ syncMonitorShape();
+ drawBackdrop(true);
+ try{
+  const updated=await api(`/api/projects/${P.id}`,'PATCH',{portrait_blur:next});
+  if(P&&updated&&P.id===updated.id){
+   P.portrait_blur=updated.portrait_blur!==false;
+   if(P.output)P.output.portrait_blur=P.portrait_blur;
+   syncMonitorShape();drawBackdrop(true);
+   if(typeof renderExport==='function')renderExport();
+  }
+ }catch(e){
+  P.portrait_blur=prev;
+  if(P.output)P.output.portrait_blur=prev;
+  buildAspectMenu();syncMonitorShape();drawBackdrop(true);
+  toast(e.message||'Could not update portrait blur');
+ }
+}
 // Positioned against the button, then flipped and clamped so it always lands on
 // screen even though the transport itself clips its overflow.
 function placeAspectMenu(){const m=$('#aspect-menu'),b=$('#aspect-toggle');if(!m||!b)return;
@@ -1065,14 +1263,18 @@ window.addEventListener('resize',fitHeaderName);
 document.addEventListener('DOMContentLoaded',fitHeaderName);
 if(document.readyState!=='loading')fitHeaderName();
 window.addEventListener('scroll',()=>{if(aspectMenuOpen())placeAspectMenu()},true);
-function syncMonitorShape(){const box=$('#monitor');if(!box)return;const shape=MONITOR_SHAPES[P?.format]||'16:9';box.dataset.aspect=shape;box.dataset.fit=shape==='16:9'?'contain':'cover';
+function syncMonitorShape(){const box=$('#monitor');if(!box)return;const shape=MONITOR_SHAPES[P?.format]||'16:9';box.dataset.aspect=shape;
+ // 9:16 Portrait always preserves the complete uncropped 16:9 composition centred vertically.
+ box.dataset.fit=(shape==='16:9'||shape==='9:16')?'contain':'cover';
+ box.dataset.portraitBlur=(shape==='9:16'&&(P?.portrait_blur!==false))?'on':'off';
+ drawBackdrop(true);
  // A vertical film gets a taller panel so the frame can be a useful size; leaving
  // portrait returns the grid to its default proportions untouched.
  const grid=box.closest('.editor-grid');if(grid)grid.classList.toggle('is-vertical',(P?.format||'landscape')!=='landscape')}
 function updatePlaybackButton(){const button=$('#play-button');button.textContent=editorPlaying?'❚❚':'▶';button.title=editorPlaying?'Pause':'Play';button.setAttribute('aria-label',button.title)}
 function toggleEditorPlayback(){if(editorPlaying)pauseEditor();else playEditor()}
 async function playEditor(){if(P?.edit_mode==='documentary'){await docPlayTimeline();if(editorPlaying)requestEditorTick();return}if(!scenes().length){toast('Import SRT and build the storyboard first.');return}if(scenes()[sceneIndex]?.missing_video_out){toast('This still or freeze is not shown in the moving-video review.');return}if(dirty){toast('Save or discard scene edits before playing.');return}if(editorTime()>=totalTime()-.01)seekEditor(0,true);editorPlaying=true;updatePlaybackButton();requestEditorTick();clockAt=performance.now();try{if(editorMaster){masterNode.muted=editorMuted;await masterNode.play()}else{const s=scenes()[sceneIndex],a=assets().find(a=>a.id===s?.asset_id);if(a?.kind==='video'&&!sourceReady){seekSourceAtTimeline(s,a,editorTime());return}showSource(sceneIndex,editorTime());if(P?.voiceover){narrNode.muted=editorMuted;await narrNode.play()}if(a?.kind==='video'&&sourceReady&&sourceNode.readyState>=2)await sourceNode.play()}}catch(e){pauseEditor();toast('Playback could not start. Check the selected media or try again.')}}
-function pauseEditor(){if(P?.edit_mode==='documentary')window.cancelDocPlay?.();const wasPlaying=editorPlaying;if(editorPlaying&&!editorMaster&&!P?.voiceover)clockBase=editorTime();editorPlaying=false;updatePlaybackButton();masterNode.pause();sourceNode.pause();narrNode.pause();clockAt=performance.now();if(wasPlaying&&P?.edit_mode==='documentary')setTimeout(()=>{if(!editorPlaying)renderInspector()},0)}
+function pauseEditor(){if(P?.edit_mode==='documentary')window.cancelDocPlay?.();const wasPlaying=editorPlaying;if(editorPlaying&&!editorMaster&&!P?.voiceover)clockBase=editorTime();editorPlaying=false;updatePlaybackButton();masterNode.pause();sourceNode.pause();narrNode.pause();document.getElementById('mg-program-video')?.pause();clockAt=performance.now();if(wasPlaying&&P?.edit_mode==='documentary')setTimeout(()=>{if(!editorPlaying)renderInspector()},0)}
 function updateTrackMuteControls(){
  if(P?.edit_mode==='documentary'){docUpdateMuteControls();return}
  const audio=$('#mute-audio'), video=$('#mute-mp4');
@@ -1116,38 +1318,50 @@ function toggleEditorCaptions(){setEditorCaptions(!editorCC)}
 // (a quarter of a second each on an hour-long film). While the slider moves, the drawn
 // timeline is stretched on the graphics card, which is instant; the real redraw
 // happens once, a moment after the slider stops, keeping the playhead where it was.
+function minTimelineZoom(durationOverride=null){
+ const d=Number(durationOverride)||Math.max(typeof totalTime==='function'?totalTime():0,Number(window.docTimelineData?.duration)||0,Number(P?.voiceover?.duration)||0);
+ const box=$('#timeline-scroll');
+ if(!d||!box)return 0.2;
+ const avail=Math.max(240,(box.clientWidth||900)-4);
+ return Math.max(0.12,Math.min(12,Math.floor((avail/d)*1000)/1000));
+}
+window.minTimelineZoom=minTimelineZoom;
 let zoomRenderTimer=0,zoomDrawnAt=null;
 function setEditorZoom(v,immediate=false){
- // The slider is the fine control; the two buttons beside it exist so the timeline can
- // be zoomed without dragging at all. Both write through the same value, so the slider
- // always shows the zoom the buttons reached.
- const next=Math.max(2,Math.min(35,Number(v)||12));
- const slider=$('#zoom');if(slider&&Number(slider.value)!==next)slider.value=next;
+ const minZ=minTimelineZoom();
+ const slider=$('#zoom');
+ if(slider&&Math.abs(Number(slider.min)-minZ)>0.005)slider.min=String(minZ);
+ const next=Math.max(minZ,Math.min(35,Number(v)||minZ));
+ if(slider&&Math.abs(Number(slider.value)-next)>0.005)slider.value=next;
  const content=$('#timeline-content'),scroll=$('#timeline-scroll');
  if(zoomDrawnAt===null)zoomDrawnAt={zoom:timelineZoom,playheadX:editorTime()*timelineZoom-(scroll?.scrollLeft||0)};
  timelineZoom=next;
  const finish=()=>{clearTimeout(zoomRenderTimer);zoomRenderTimer=0;const anchor=zoomDrawnAt;zoomDrawnAt=null;
   if(content)content.style.transform='';renderTimeline();updatePosition();
-  if(scroll&&anchor)scroll.scrollLeft=Math.max(0,editorTime()*timelineZoom-anchor.playheadX)};
+  if(scroll){
+   if(timelineZoom<=minZ+0.02)scroll.scrollLeft=0;
+   else if(anchor)scroll.scrollLeft=Math.max(0,editorTime()*timelineZoom-anchor.playheadX);
+  }};
  if(immediate||!content){finish();return}
  const ratio=timelineZoom/zoomDrawnAt.zoom;
  content.style.transformOrigin='0 0';content.style.transform=ratio===1?'':`scaleX(${ratio})`;
  clearTimeout(zoomRenderTimer);zoomRenderTimer=setTimeout(finish,140);
 }
-// A readable name for a shot: sound bites say so, narration shots name their SRT line
-// and Beat, so two shots on the same line are no longer both called "Srt003".
 function qcShotLabel(s,i){const r=s?.plan_row||{},beat=String(r.continuity||'').match(/beat\s+(\S+)/i)?.[1];
  if(r.bite_id)return `Sound bite${beat?' · Beat '+beat:''}${r.source_file?' · '+r.source_file:''}`;
  const lines=[...new Set(r.srt_blocks||s?.srt_blocks||[])];
  return `${lines.length?'SRT '+lines.join('–'):r.shot_id||'Scene '+(i+1)}${beat?' · Beat '+beat:''}${r.source_file?' · '+r.source_file:''}`}
-function stepEditorZoom(direction){setEditorZoom(timelineZoom+(direction>0?2:-2),true)}
-// Fit the whole film into the visible timeline (still readable on very long films).
+function stepEditorZoom(direction){
+ const minZ=minTimelineZoom();
+ const step=direction>0?Math.max(0.8,timelineZoom*0.28):-Math.max(0.8,timelineZoom*0.24);
+ setEditorZoom(Math.max(minZ,timelineZoom+step),true);
+}
 function fitTimelineZoom(duration,render=true){
- const d=Number(duration)||Math.max(typeof totalTime==='function'?totalTime():0,Number(P?.voiceover?.duration)||0);
- const box=$('#timeline-scroll');if(!d||!box)return;
- const width=Math.max(300,box.clientWidth-28);
- timelineZoom=Math.max(2,Math.min(35,Math.floor(width/d*10)/10));
- const slider=$('#zoom');if(slider)slider.value=timelineZoom;
+ const minZ=minTimelineZoom(duration);
+ timelineZoom=minZ;
+ const slider=$('#zoom');
+ if(slider){slider.min=String(minZ);slider.value=String(minZ)}
+ const scroll=$('#timeline-scroll');if(scroll)scroll.scrollLeft=0;
  if(render){renderTimeline();updatePosition()}
 }
 masterNode.addEventListener('ended',pauseEditor);narrNode.addEventListener('ended',pauseEditor);
@@ -1194,11 +1408,28 @@ function beginSeekMeasurement(){
  node.addEventListener('seeked',end);
  timer=setTimeout(()=>{if(seekMeasurementCancel)seekMeasurementCancel()},5000);
 }
+function _coalescedVideoSeek(node, want){
+ if(!node||!Number.isFinite(want))return;
+ want=Math.max(0,want);
+ if(node.seeking){node._scrubTo=want;return}
+ try{if(typeof node.fastSeek==='function'&&Math.abs((node.currentTime||0)-want)>0.85)node.fastSeek(want);else node.currentTime=want}catch{}
+ if(!node._scrubHook){node._scrubHook=true;node.addEventListener('seeked',()=>{const x=node._scrubTo;if(x!=null){node._scrubTo=null;try{node.currentTime=x}catch{}}})}
+}
+window._coalescedVideoSeek=_coalescedVideoSeek;
 function previewScrubPosition(t){
- // Dragging must remain a cheap UI operation. Loading a new poster for every
- // crossed clip caused dozens of image requests and decoder stalls on long films.
- // The exact frame is sought once, on pointer release.
  scrubPoster.hidden=true;movePlayhead(t*timelineZoom);setTimecode(fmt(t),fmt(totalTime()));setPlayheadAria(t,totalTime());
+ if(P?.edit_mode==='documentary'){
+  if(typeof window.docScrubTo==='function')window.docScrubTo(t);
+  if(typeof window.updateAnimatedNameLabelOverlay==='function')window.updateAnimatedNameLabelOverlay(t);
+ }else if(scenes().length){
+  clockBase=t;clockAt=performance.now();
+  if(editorMaster)_coalescedVideoSeek(masterNode,t);
+  else{
+   const i=findActiveIntervalIndex(scenes(),frameAt(t),'frame_in','frame_out');
+   if(i>=0){sceneIndex=i;showSource(i,t)}
+  }
+  if(typeof updateStickers==='function')updateStickers(t);
+ }
 }
 function clearScrubPreview(){scrubPoster.hidden=true;scrubPosterKey=''}
 function scrubPlayhead(clientX,previous=null){
@@ -1223,11 +1454,42 @@ function marqueeSceneCandidateRange(index,left,right,zoom,range){
  while(low<high){const middle=(low+high)>>1;if(index.starts[middle]<lastFrame)low=middle+1;else high=middle}
  range=range||{};range.first=first;range.last=low;return range;
 }
-videoTrack.addEventListener('pointerdown',e=>{if(P?.edit_mode==='documentary')return;if(e.button!==0||!P||!scenes().length)return;const rect=videoTrack.getBoundingClientRect(),rows=scenes();marquee={id:e.pointerId,startX:e.clientX-rect.left,x:e.clientX,y:e.clientY,initial:new Set(selectedSlotIds),add:e.ctrlKey||e.metaKey,active:false,raf:0,rows,index:buildMarqueeIntervalIndex(rows),range:{},clipNodes:Array.from(videoTrack.querySelectorAll('.shot-clip')),sceneIndexById:new Map(rows.map((scene,i)=>[scene.id,i]))}});
-function setMarqueeClipSelected(drag,id,active){const i=drag.sceneIndexById.get(id),node=drag.clipNodes[i];if(!node)return;node.classList.toggle('selected',active);node.setAttribute('aria-pressed',String(active))}
-function updateMarquee(){if(!marquee?.active)return;const drag=marquee,scroll=$('#timeline-scroll'),viewport=scroll.getBoundingClientRect();if(drag.x>viewport.right-30)scroll.scrollLeft+=Math.min(18,Math.max(0,(drag.x-viewport.right+30)/2));else if(drag.x<viewport.left+30)scroll.scrollLeft-=Math.min(18,Math.max(0,(viewport.left+30-drag.x)/2));const rect=videoTrack.getBoundingClientRect(),end=drag.x-rect.left,left=Math.min(drag.startX,end),right=Math.max(drag.startX,end),zoom=timelineZoom,rows=drag.rows,selected=selectedSlotIds;let box=videoTrack.querySelector('.selection-marquee');if(!box){box=document.createElement('div');box.className='selection-marquee';videoTrack.append(box)}box.style.left=left+'px';box.style.width=(right-left)+'px';for(const id of selected){if(drag.add&&drag.initial.has(id))continue;const i=drag.sceneIndexById.get(id),scene=rows[i];if(!scene||scene.frame_in/30*zoom>=right||scene.frame_out/30*zoom<=left){selected.delete(id);setMarqueeClipSelected(drag,id,false)}}const range=marqueeSceneCandidateRange(drag.index,left,right,zoom,drag.range),first=range?range.first:0,last=range?range.last:rows.length;for(let i=first;i<last;i++){const scene=rows[i];if(scene.frame_in/30*zoom<right&&scene.frame_out/30*zoom>left&&!selected.has(scene.id)){selected.add(scene.id);setMarqueeClipSelected(drag,scene.id,true)}}selectionExplicitlyEmpty=!selected.size;drag.raf=requestAnimationFrame(updateMarquee)}
+videoTrack.addEventListener('pointerdown',e=>{
+ if(e.button!==0||!P||!scenes().length)return;
+ const rect=videoTrack.getBoundingClientRect(),rows=scenes();
+ const clipNodes=Array.from(videoTrack.querySelectorAll('.shot-clip[data-scene]'));
+ const nodeSpans=clipNodes.map(n=>{
+  const cr=n.getBoundingClientRect();
+  return {node:n,idx:Number(n.dataset.scene),left:cr.left-rect.left,right:cr.right-rect.left};
+ });
+ marquee={id:e.pointerId,startX:e.clientX-rect.left,x:e.clientX,y:e.clientY,initial:new Set(selectedSlotIds),add:e.ctrlKey||e.metaKey,active:false,raf:0,rows,nodeSpans};
+});
+function updateMarquee(){
+ if(!marquee?.active)return;
+ const drag=marquee,scroll=$('#timeline-scroll'),viewport=scroll.getBoundingClientRect();
+ if(drag.x>viewport.right-30)scroll.scrollLeft+=Math.min(18,Math.max(0,(drag.x-viewport.right+30)/2));
+ else if(drag.x<viewport.left+30)scroll.scrollLeft-=Math.min(18,Math.max(0,(viewport.left+30-drag.x)/2));
+ const rect=videoTrack.getBoundingClientRect(),end=drag.x-rect.left,left=Math.min(drag.startX,end),right=Math.max(drag.startX,end);
+ let box=videoTrack.querySelector('.selection-marquee');
+ if(!box){box=document.createElement('div');box.className='selection-marquee';videoTrack.append(box)}
+ box.style.left=left+'px';box.style.width=(right-left)+'px';
+ const nextSel=drag.add?new Set(drag.initial):new Set();
+ for(const item of drag.nodeSpans){
+  const sc=drag.rows[item.idx];if(!sc)continue;
+  if(item.left<right&&item.right>left)nextSel.add(sc.id);
+ }
+ selectedSlotIds=nextSel;
+ for(const item of drag.nodeSpans){
+  const sc=drag.rows[item.idx];if(!sc)continue;
+  const on=selectedSlotIds.has(sc.id);
+  item.node.classList.toggle('selected',on);
+  item.node.setAttribute('aria-pressed',String(on));
+ }
+ selectionExplicitlyEmpty=!selectedSlotIds.size;
+ drag.raf=requestAnimationFrame(updateMarquee);
+}
 videoTrack.addEventListener('pointermove',e=>{if(!marquee||marquee.id!==e.pointerId)return;marquee.x=e.clientX;marquee.y=e.clientY;const rect=videoTrack.getBoundingClientRect();if(!marquee.active&&Math.abs(e.clientX-rect.left-marquee.startX)>5){if(!leave()){marquee=null;return}pauseEditor();slotScalePreview=null;marquee.active=true;videoTrack.setPointerCapture(e.pointerId);updateMarquee()}if(marquee?.active)e.preventDefault()});
-function finishMarquee(e){if(!marquee||marquee.id!==e.pointerId)return;const was=marquee.active;if(was){const drag=marquee;cancelAnimationFrame(drag.raf);videoTrack.querySelector('.selection-marquee')?.remove();if(e.type==='pointercancel'){const previous=selectedSlotIds;selectedSlotIds=drag.initial;for(const id of previous)if(!selectedSlotIds.has(id))setMarqueeClipSelected(drag,id,false);for(const id of selectedSlotIds)if(!previous.has(id))setMarqueeClipSelected(drag,id,true);selectionExplicitlyEmpty=!selectedSlotIds.size}else{const first=scenes().findIndex(s=>selectedSlotIds.has(s.id));if(first>=0){sceneIndex=first;sourceScene='';seekEditor(scenes()[first].frame_in/30,false)}}markSelected();renderInspector();syncPictureScale();suppressClipClick=true;setTimeout(()=>{suppressClipClick=false},0)}marquee=null}
+function finishMarquee(e){if(!marquee||marquee.id!==e.pointerId)return;const was=marquee.active;if(was){const drag=marquee;cancelAnimationFrame(drag.raf);videoTrack.querySelector('.selection-marquee')?.remove();if(e.type==='pointercancel'){selectedSlotIds=drag.initial;selectionExplicitlyEmpty=!selectedSlotIds.size}else{const first=scenes().findIndex(s=>selectedSlotIds.has(s.id));if(first>=0){sceneIndex=first;sourceScene='';if(P?.edit_mode==='documentary'&&typeof docPictureSpans==='function'){const sp=docPictureSpans(scenes()[first].frame_in/30,scenes()[first].frame_out/30)[0];if(sp)docSeekTimeline(sp.start,false)}else seekEditor(scenes()[first].frame_in/30,false);window.setInspectorContext?.('shot')}}if(typeof docTrackCache==='object'&&docTrackCache)docTrackCache.videoKey='';markSelected();renderTimeline();renderInspector(true);syncPictureScale();suppressClipClick=true;setTimeout(()=>{suppressClipClick=false},0)}marquee=null}
 videoTrack.addEventListener('pointerup',finishMarquee);videoTrack.addEventListener('pointercancel',finishMarquee);
 $('#timeline-scroll').addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'){e.preventDefault();selectAllVideoSlots()}});
 function beginTimelineDrag(e){
@@ -1240,7 +1502,7 @@ function beginTimelineDrag(e){
   const scroll=$('#timeline-scroll'),rect=scroll.getBoundingClientRect(),edge=32;
   if(d.x<rect.left+edge)scroll.scrollLeft-=Math.min(24,(rect.left+edge-d.x)*.6);
   else if(d.x>rect.right-edge)scroll.scrollLeft+=Math.min(24,(d.x-(rect.right-edge))*.6);
-  if(now-d.last>=33){scrubPlayhead(d.x);d.last=now}
+  if(now-d.last>=16){scrubPlayhead(d.x);d.last=now}
   d.raf=requestAnimationFrame(step);
  };playheadDrag.raf=requestAnimationFrame(step);
  scrubPlayhead(e.clientX);
