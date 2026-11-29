@@ -1260,6 +1260,8 @@ def encode_sequence_video(frames_dir: Path, fps: Fraction, out_path: Path, total
         '-frames:v', str(total_frames),
         str(out_path),
     ]
+    from reference_guard import guard_ffmpeg_outputs
+    guard_ffmpeg_outputs(cmd)          # never write into the locked collection
     res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                          timeout=max(120, total_frames // 6))
     if res.returncode != 0:
@@ -1526,7 +1528,8 @@ def preview_video(sequence: Sequence, design: dict, fps: Fraction,
                   cancel_event=None, project: dict | None = None, root: Path | None = None,
                   for_monitor: bool = False) -> Path:
     """Render a fast standalone MP4/WebM preview WITH synchronised `storyroom-kit` `sfxlib` audio!"""
-    out_path = Path(out_path)
+    from reference_guard import assert_writable
+    out_path = assert_writable(out_path)     # never write into the locked collection
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix='mg-preview-', dir=out_path.parent))
     try:

@@ -1032,6 +1032,23 @@ def save_cinematic_graphics_settings(pid):
 
 # --- Motion Graphics (Intelligent Cinematic Motion Graphics Engine) ------------
 
+@app.get('/api/motion-graphics/references')
+def motion_graphics_references():
+ """Status of the locked motion-graphics reference collection (read-only).
+
+ The eleven reference videos are the approved design standard. This reports whether
+ they are present and unmodified, and never writes to them.
+ """
+ import reference_restore
+ return jsonify(reference_restore.status())
+
+@app.post('/api/motion-graphics/references/restore')
+def motion_graphics_references_restore():
+ """Put back any locked reference that is missing. Verified against the lock."""
+ import reference_restore
+ report=reference_restore.restore(force=bool((request.get_json(silent=True) or {}).get('force')))
+ return jsonify(report),(200 if report.get('ok') else 409)
+
 @app.get('/api/projects/<pid>/motion-graphics')
 def motion_graphics_get(pid):
  """Read-only motion graphics state: settings, catalogue, SFX & photo choices, cached analysis."""

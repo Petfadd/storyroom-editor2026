@@ -94,11 +94,15 @@ def picture_plan(project, plan, allow_tail=False):
 
 
 def _run(args):
+    from reference_guard import guard_ffmpeg_outputs
+    guard_ffmpeg_outputs(args)          # never write into the locked collection
     r=subprocess.run(args,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True,timeout=1800)
     if r.returncode:raise ValueError('Review preview preparation failed: '+r.stderr[-700:])
 
 
 def build(root,project,plan,dest,allow_tail=False,progress=lambda *x:None,width=640,height=360):
+    from reference_guard import assert_writable
+    assert_writable(dest)                    # never write into the locked collection
     root=Path(root).resolve();dest=Path(dest)
     if (project.get('documentary_beat_review') or {}).get('fitted_beats'):
         # Export-matched review: use the production compositor, including xfade,

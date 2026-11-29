@@ -1,0 +1,235 @@
+{
+ "version": 1,
+ "locked": true,
+ "note": "Authoritative motion-graphics design standard. Do not delete, replace, modify, regenerate or overwrite. Verify with scripts/verify_reference_lock.py.",
+ "references": {
+  "00_style_variation_showcase.mp4": {
+   "file": "00_style_variation_showcase.mp4",
+   "sha256": "957d83ba8daa2e4e3053dc24a460787ac40591f67179ac95cc7b621cb476689e",
+   "bytes": 1679476,
+   "width": 1920,
+   "height": 1080,
+   "fps": 24.0,
+   "duration_s": 13.792,
+   "audio": {
+    "codec": "aac",
+    "sample_rate": 48000,
+    "channels": 2
+   },
+   "categories": [
+    "investigative_findings",
+    "chronological_timeline",
+    "conflicting_accounts",
+    "legal_proceedings",
+    "evidence_analysis",
+    "case_turning_point"
+   ],
+   "design_note": "style variation showcase: the six primary designs in alternate episode themes",
+   "template_id": null,
+   "version": 1
+  },
+  "01_investigative_findings_demo.mp4": {
+   "file": "01_investigative_findings_demo.mp4",
+   "sha256": "f70e764466431f93081547ce8a188d6ddff44720fc4663b56be9c182ce67e948",
+   "bytes": 2694108,
+   "width": 1920,
+   "height": 1080,
+   "fps": 24.0,
+   "duration_s": 20.333,
+   "audio": {
+    "codec": "aac",
+    "sample_rate": 48000,
+    "channels": 2
+   },
+   "categories": [
+    "investigative_findings"
+   ],
+   "design_note": "primary design",
+   "template_id": "investigative_findings",
+   "version": 1
+  },
+  "01_person_dossier_demo.mp4": {
+   "file": "01_person_dossier_demo.mp4",
+   "sha256": "c33f7baf735bf11afd1d311a7941e0b6d6786de0d9345d3461aa8c63f95d04f8",
+   "bytes": 2520641,
+   "width": 1920,
+   "height": 1080,
+   "fps": 24.0,
+   "duration_s": 6.5,
+   "audio": {
+    "codec": "aac",
+    "sample_rate": 48000,
+    "channels": 2
+   },
+   "categories": [
+    "person_dossier"
+   ],
+   "design_note": "primary design",
+   "template_id": "person_dossier",
+   "version": 1
+  },
+  "02_audio_transcript_911_demo.mp4": {
+   "file": "02_audio_transcript_911_demo.mp4",
+   "sha256": "5dc0c569f92084e499730f91b8a4e69b0f7d626e9385a01f1e6d0ae317b4fa9b",
+   "bytes": 1470325,
+   "width": 1920,
+   "height": 1080,
+   "fps": 24.0,
+   "duration_s": 7.0,
+   "audio": {
+    "codec": "aac",
+    "sample_rate": 48000,
+    "channels": 2
+   },
+   "categories": [
+    "audio_transcript"
+   ],
+   "design_note": "primary design",
+   "template_id": "audio_transcript",
+   "version": 1
+  },
+  "02_chronological_timeline_demo.mp4": {
+   "file": "02_chronological_timeline_demo.mp4",
+   "sha256": "fc96f414ee3e385383085c097ad2e94990cf046d2de30a102ce69ee3cb57ca7d",
+   "bytes": 631928,
+   "width": 1920,
+   "height": 1080,
+   "fps": 24.0,
+   "duration_s": 18.042,
+   "audio": {
+    "codec": "aac",
+    "sample_rate": 48000,
+    "channels": 2
+   },
+   "categories": [
+    "chronological_timeline"
+   ],
+   "design_note": "primary design",
+   "template_id": "chronological_timeline",
+   "version": 1
+  },
+  "03_conflicting_accounts_demo.mp4": {
+   "file": "03_conflicting_accounts_demo.mp4",
+   "sha256": "4446497b4fdb13acceffc44a5d1de22c00c31bab558d7efeaac9e4a1ebaa3150",
+   "bytes": 705485,
+   "width": 1920,
+   "height": 1080,
+   "fps": 24.0,
+   "duration_s": 12.375,
+   "audio": {
+    "codec": "aac",
+    "sample_rate": 48000,
+    "channels": 2
+   },
+   "categories": [
+    "conflicting_accounts"
+   ],
+   "design_note": "primary design",
+   "template_id": "conflicting_accounts",
+   "version": 1
+  },
+  "03_message_thread_demo.mp4": {
+   "file": "03_message_thread_demo.mp4",
+   "sha256": "38a29dc6c63a361059e6fc3ab049e7b8bb30ef66a348cff0675e3778f12e770f",
+   "bytes": 1181399,
+   "width": 1920,
+   "height": 1080,
+   "fps": 24.0,
+   "duration_s": 7.0,
+   "audio": {
+    "codec": "aac",
+    "sample_rate": 48000,
+    "channels": 2
+   },
+   "categories": [
+    "message_thread"
+   ],
+   "design_note": "primary design",
+   "template_id": "message_thread",
+   "version": 1
+  },
+  "04_legal_proceedings_demo.mp4": {
+   "file": "04_legal_proceedings_demo.mp4",
+   "sha256": "6f88dfdaa394bc03a8588b73c6030567defa8981e496a64c6c15b943ab1e3cf4",
+   "bytes": 1566023,
+   "width": 1920,
+   "height": 1080,
+   "fps": 24.0,
+   "duration_s": 19.958,
+   "audio": {
+    "codec": "aac",
+    "sample_rate": 48000,
+    "channels": 2
+   },
+   "categories": [
+    "legal_proceedings"
+   ],
+   "design_note": "primary design",
+   "template_id": "legal_proceedings",
+   "version": 1
+  },
+  "04_location_distance_demo.mp4": {
+   "file": "04_location_distance_demo.mp4",
+   "sha256": "dd7f4de512aa8cd15f9925492092efd450c89c2217a5950eca9c60e87b931f95",
+   "bytes": 1298717,
+   "width": 1920,
+   "height": 1080,
+   "fps": 24.0,
+   "duration_s": 6.5,
+   "audio": {
+    "codec": "aac",
+    "sample_rate": 48000,
+    "channels": 2
+   },
+   "categories": [
+    "location_distance"
+   ],
+   "design_note": "primary design",
+   "template_id": "location_distance",
+   "version": 1
+  },
+  "05_evidence_analysis_demo.mp4": {
+   "file": "05_evidence_analysis_demo.mp4",
+   "sha256": "1381831433368cf5b1e8ee9fab17adbba4761308ccd664bc685f2c70953d9072",
+   "bytes": 1092958,
+   "width": 1920,
+   "height": 1080,
+   "fps": 24.0,
+   "duration_s": 17.667,
+   "audio": {
+    "codec": "aac",
+    "sample_rate": 48000,
+    "channels": 2
+   },
+   "categories": [
+    "evidence_analysis"
+   ],
+   "design_note": "primary design",
+   "template_id": "evidence_analysis",
+   "version": 1
+  },
+  "06_case_turning_point_demo.mp4": {
+   "file": "06_case_turning_point_demo.mp4",
+   "sha256": "ac9147fe7c3d0955d9fe22e260faf03063b701e378beb64305782673101b357b",
+   "bytes": 1242671,
+   "width": 1920,
+   "height": 1080,
+   "fps": 24.0,
+   "duration_s": 12.792,
+   "audio": {
+    "codec": "aac",
+    "sample_rate": 48000,
+    "channels": 2
+   },
+   "categories": [
+    "case_turning_point"
+   ],
+   "design_note": "primary design",
+   "template_id": "case_turning_point",
+   "version": 1
+  }
+ },
+ "unreferenced_categories": [
+  "financial_trail"
+ ]
+}

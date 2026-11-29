@@ -103,6 +103,8 @@ def _gpu_encoders(ff, quality):
 
 
 def _run(args):
+    from reference_guard import guard_ffmpeg_outputs
+    guard_ffmpeg_outputs(args)          # never write into the locked collection
     run = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                          text=True, timeout=timebudget.seconds(), **_low_priority())
     if run.returncode:
@@ -489,6 +491,8 @@ def _make_blend(ff, out_span, out_source, in_span, in_source, key, n, width, hei
 
 
 def render(root, project, sound_plan, destination, width, height, progress=lambda *_: None, enhance_picture=False, subtitle_ass=None, cancel_check=lambda: None, music=False, on_step=None):
+    from reference_guard import assert_writable
+    assert_writable(destination)             # never write into the locked collection
     """Assemble the final MP4. Every ffmpeg step gets a time budget scaled to the film."""
     bites = sum(float(b.get('source_out_s', 0)) - float(b.get('source_in_s', 0)) for b in (sound_plan or {}).get('bites') or [])
     with timebudget.film_length(float((project.get('voiceover') or {}).get('duration') or 0) + bites):

@@ -26,6 +26,10 @@ jobs:
         run: python -m compileall -q . -x '\.venv|__pycache__'
       - name: Import the application
         run: python -c "import app; assert app.app.test_client().get('/').status_code == 200"
+      - name: The locked motion-graphics references are unchanged
+        # The eleven demo videos are the approved design standard. This fails if one was
+        # edited, replaced, truncated or removed.
+        run: python scripts/verify_reference_lock.py --verbose
       - name: Block-map editor tests
         run: python -m unittest discover -s tests -v
       - name: Start the server

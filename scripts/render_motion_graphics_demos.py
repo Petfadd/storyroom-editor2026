@@ -3,13 +3,15 @@
 Uses the bundled `storyroom-kit` engine (Casefile Studio v0.4.66 `cinegfx.collections.truecrime` + `sfxlib.py`)
 and `examples/sheriff/script.md` (fictional test case covering all 6 categories) with original procedural photos
 (never reusing frames, press photos, voiceover, or music from `all-six-demos.mp4`) to render:
-  - demos/motion_graphics/01_investigative_findings_demo.mp4
-  - demos/motion_graphics/02_chronological_timeline_demo.mp4
-  - demos/motion_graphics/03_conflicting_accounts_demo.mp4
-  - demos/motion_graphics/04_legal_proceedings_demo.mp4
-  - demos/motion_graphics/05_evidence_analysis_demo.mp4
-  - demos/motion_graphics/06_case_turning_point_demo.mp4
-  - demos/motion_graphics/all_six_categories_combined_demo.mp4
+  - demos/motion_graphics_renders/render_01_investigative_findings_demo.mp4
+  - demos/motion_graphics_renders/render_02_chronological_timeline_demo.mp4
+  - demos/motion_graphics_renders/render_03_conflicting_accounts_demo.mp4
+  - demos/motion_graphics_renders/render_04_legal_proceedings_demo.mp4
+  - demos/motion_graphics_renders/render_05_evidence_analysis_demo.mp4
+  - demos/motion_graphics_renders/render_06_case_turning_point_demo.mp4
+  - demos/motion_graphics_renders/render_all_six_categories_combined_demo.mp4
+
+These are reproductions and are never written into `motion_graphics_reference_videos/`.
 """
 from __future__ import annotations
 
@@ -129,7 +131,11 @@ def _create_synthetic_sheriff_photos(photo_dir: Path) -> Path:
 
 def render_all_demos(width: int = 1920, height: int = 1080) -> list[Path]:
     kit = KB.load_kit()
-    out_dir = BASE / "demos" / "motion_graphics"
+    # These renders are *reproductions* of the approved designs, never the references.
+    # They used to be written with the reference filenames into a sibling directory,
+    # so a stray copy could silently stand in for the locked original. They are now
+    # written as render_*.mp4 into a clearly separate folder.
+    out_dir = BASE / "demos" / "motion_graphics_renders"
     out_dir.mkdir(parents=True, exist_ok=True)
     fps = Fraction(24, 1)
 
@@ -159,7 +165,7 @@ def render_all_demos(width: int = 1920, height: int = 1080) -> list[Path]:
             "case_turning_point",
         ):
             seq, seq_obj = by_editor[ed_cat]
-            fname = DEMO_FILE_NAMES[ed_cat]
+            fname = "render_" + DEMO_FILE_NAMES[ed_cat]
             target = out_dir / fname
             print(f"Rendering {fname} ({seq_obj.duration_s:.2f}s, {len(seq['sfx_events'])} sfxlib cues)...")
             mr.preview_video(
