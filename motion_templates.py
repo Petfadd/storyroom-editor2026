@@ -5,8 +5,6 @@ by fast low-resolution editor previews and full-resolution (1080p / 2K / 4K) exp
 """
 from __future__ import annotations
 
-import math
-
 
 # --------------------------------------------------------------------- easing
 

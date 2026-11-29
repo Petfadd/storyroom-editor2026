@@ -147,7 +147,6 @@ def _ytdlp():
             os.environ['PYTHONPATH'] = str(lib) + (os.pathsep + os.environ['PYTHONPATH'] if os.environ.get('PYTHONPATH') else '')
             return [sys.executable, '-m', 'yt_dlp'] + COOKIES
     try:
-        import yt_dlp  # noqa: F401
         return [sys.executable, '-m', 'yt_dlp'] + COOKIES
     except ImportError:
         return (['yt-dlp'] + COOKIES) if shutil.which('yt-dlp') else None
