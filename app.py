@@ -1049,6 +1049,21 @@ def motion_graphics_references_restore():
  report=reference_restore.restore(force=bool((request.get_json(silent=True) or {}).get('force')))
  return jsonify(report),(200 if report.get('ok') else 409)
 
+@app.get('/showcase')
+def showcase_page():
+ """The two-minute reel, playable in the browser."""
+ return render_template('showcase.html')
+
+@app.get('/media/showcase.mp4')
+def showcase_video():
+ """Serve the reel with byte-range support so it can be scrubbed."""
+ path=BASE/'demos'/'showcase_2min.mp4'
+ if not path.is_file():
+  return jsonify({'ok':False,'detail':'the showcase has not been built yet'}),404
+ return send_file(path,mimetype='video/mp4',conditional=True,
+                  as_attachment=request.args.get('download')=='1',
+                  download_name='showcase_2min.mp4')
+
 @app.get('/api/projects/<pid>/motion-graphics')
 def motion_graphics_get(pid):
  """Read-only motion graphics state: settings, catalogue, SFX & photo choices, cached analysis."""
