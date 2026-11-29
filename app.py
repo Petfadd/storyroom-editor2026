@@ -4549,13 +4549,16 @@ def prepare_continuous_preview(pid):
   if p.get('edit_mode','review')=='documentary':raise BadRequest('Documentary smooth preview is not implemented yet.')
   if p.get('review_only_draft'):raise BadRequest('This review draft cannot be rendered as a smooth preview until its caption, framing and freeze-frame instructions are implemented.')
   if not p['scenes']:raise BadRequest('Build a storyboard first.')
+  data=request.get_json(silent=True) or {}
+  resolution=data.get('resolution','half')
+  if resolution not in ('full','half','quarter'):resolution='half'
   def publish(updated,temp,base):
    with LOCKS[pid]:
     if load(pid)['updated']!=updated:return False
     temp.replace(base/'preview.mp4')
-    write(base/'status.json',{'status':'done','updated':updated,'progress':100,'detail':'Temporary smooth preview ready.'})
+    write(base/'status.json',{'status':'done','updated':updated,'progress':100,'detail':'Temporary smooth preview ready.','resolution':resolution})
     return True
-  try:result=start(root,p,publish)
+  try:result=start(root,p,publish,resolution=resolution)
   except ValueError as e:raise BadRequest(str(e))
   return jsonify(result),202
 
