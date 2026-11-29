@@ -14,7 +14,7 @@ import av
 import imageio_ffmpeg
 from documentary import annotate_plan, build_timeline
 from documentary_audio import build_audio
-from color_filters import resolve_scene_filter, resolve_composition_filter, ffmpeg_lut_filter_expr
+from color_filters import resolve_composition_filter, ffmpeg_lut_filter_expr
 # `ultrafast` is not just faster, it is far larger: on this project's footage it
 # wrote 4.3x the bytes of `veryfast` at the same CRF, because it drops the
 # compression tools and falls back to the Constrained Baseline profile. The

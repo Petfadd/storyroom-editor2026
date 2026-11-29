@@ -15,7 +15,6 @@ and keeps manual SFX clips independent unless explicitly attached to a visual el
 """
 from __future__ import annotations
 
-from functools import lru_cache
 import hashlib
 import json
 import math
@@ -24,7 +23,6 @@ import shutil
 import subprocess
 import threading
 import uuid
-import wave
 from pathlib import Path
 
 import av
