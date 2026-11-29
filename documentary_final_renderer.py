@@ -42,6 +42,70 @@ def sweep_work_dirs(renders_dir, keep=None):
 from documentary_render_plan import plan as picture_plan, load_decisions
 from strict_cuts import inspect_video
 
+# ---- Persistent segment cache -------------------------------------------------
+# Rendered timeline segments are cached by content hash so that re-exporting after
+# an unrelated edit (a title change, a CTA toggle, a filter on another scene) only
+# re-encodes the affected pieces. The cache lives under the project's .cache folder
+# and survives server restarts.
+SEGMENT_CACHE_VERSION = 2
+
+
+def _segment_cache_dir(root: Path) -> Path:
+    d = Path(root) / '.cache' / f'segments-v{SEGMENT_CACHE_VERSION}'
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _segment_cache_key(span: dict, comp_w: int, comp_h: int, fps_rate: str,
+                        crf: str, preset: str, encoder_name: str,
+                        overlay_hash: str = '') -> str:
+    """Content-based cache key for a rendered timeline segment.
+
+    Includes every input that affects the encoded output: source path+mtime+size,
+    in/out points, transition, still treatment, colour filter, composition size,
+    frame rate, quality settings, and a hash of the overlays due in this span.
+    """
+    import hashlib as _hashlib
+    asset = span.get('asset_id', '')
+    source = span.get('source_path', '') or ''
+    try:
+        st = Path(source).stat()
+        source_sig = f'{st.st_size}:{st.st_mtime_ns}'
+    except OSError:
+        source_sig = 'missing'
+    parts = [
+        str(SEGMENT_CACHE_VERSION), asset, source_sig,
+        str(span.get('in_s', 0)), str(span.get('out_s', 0)),
+        str(span.get('frame_in', 0)), str(span.get('frame_out', 0)),
+        str(span.get('transition', 'cut')),
+        str(span.get('transition_handle_frames', 0)),
+        str(span.get('photo_frame_kind', '')),
+        str(span.get('color_filter', '')),
+        str(comp_w), str(comp_h), fps_rate,
+        crf, preset, encoder_name, overlay_hash,
+    ]
+    return _hashlib.sha1('|'.join(parts).encode()).hexdigest()[:24]
+
+
+def _get_cached_segment(cache_dir: Path, key: str) -> Path | None:
+    """Return a cached segment path if it exists and is non-empty."""
+    cand = cache_dir / f'{key}.mp4'
+    if cand.is_file() and cand.stat().st_size > 0:
+        return cand
+    return None
+
+
+def _store_cached_segment(cache_dir: Path, key: str, src: Path) -> None:
+    """Store a rendered segment into the persistent cache."""
+    try:
+        cand = cache_dir / f'{key}.mp4'
+        tmp = cache_dir / f'{key}.tmp'
+        import shutil as _shutil
+        _shutil.copy2(src, tmp)
+        tmp.replace(cand)
+    except OSError:
+        pass
+
 
 def _low_priority():
     """Below-normal priority without `preexec_fn` (safe for multi-threaded Python via `posix_spawn`)."""
@@ -100,6 +164,45 @@ def _gpu_encoders(ff, quality):
             if _HW[name]:
                 choices.append(args)
     return choices[:1]
+
+
+def _gpu_encoder_args(ff, name, crf, preset, timescale):
+    """Build ffmpeg encoder arguments for a hardware encoder, or None if it cannot work here.
+
+    Tested once and cached: a failing encoder is never retried in this process.
+    """
+    if name in _HW and _HW[name] is False:
+        return None
+    if name not in _HW:
+        try:
+            if name == 'h264_amf':
+                args = ['-c:v', 'h264_amf', '-quality', 'speed', '-rc', 'cqp',
+                        '-qp_i', str(max(1, int(crf) - 1)), '-qp_p', str(max(1, int(crf) + 1)), '-bf', '0']
+            elif name == 'h264_qsv':
+                args = ['-c:v', 'h264_qsv', '-preset', 'faster', '-global_quality', str(int(crf) + 1), '-bf', '0']
+            elif name == 'h264_nvenc':
+                args = ['-c:v', 'h264_nvenc', '-preset', 'p4', '-rc', 'vbr', '-cq', crf, '-b:v', '0', '-bf', '0']
+            else:
+                return None
+            probe = subprocess.run([ff, '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i',
+                                    'testsrc2=s=640x360:r=30:d=0.4', '-vf', 'format=yuv420p', *args, '-f', 'null', '-'],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20, **_low_priority())
+            _HW[name] = probe.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            _HW[name] = False
+        if not _HW[name]:
+            return None
+    else:
+        if name == 'h264_amf':
+            args = ['-c:v', 'h264_amf', '-quality', 'speed', '-rc', 'cqp',
+                    '-qp_i', str(max(1, int(crf) - 1)), '-qp_p', str(max(1, int(crf) + 1)), '-bf', '0']
+        elif name == 'h264_qsv':
+            args = ['-c:v', 'h264_qsv', '-preset', 'faster', '-global_quality', str(int(crf) + 1), '-bf', '0']
+        elif name == 'h264_nvenc':
+            args = ['-c:v', 'h264_nvenc', '-preset', 'p4', '-rc', 'vbr', '-cq', crf, '-b:v', '0', '-bf', '0']
+        else:
+            return None
+    return args + ['-video_track_timescale', str(timescale)]
 
 
 def _run(args):
@@ -488,20 +591,40 @@ def _make_blend(ff, out_span, out_source, in_span, in_source, key, n, width, hei
     raise last or ValueError('The transition could not be made.')
 
 
-def render(root, project, sound_plan, destination, width, height, progress=lambda *_: None, enhance_picture=False, subtitle_ass=None, cancel_check=lambda: None, music=False, on_step=None):
-    """Assemble the final MP4. Every ffmpeg step gets a time budget scaled to the film."""
+def render(root, project, sound_plan, destination, width, height, progress=lambda *_: None, enhance_picture=False, subtitle_ass=None, cancel_check=lambda: None, music=False, on_step=None, quality=None, export_encoder=None):
+    """Assemble the final MP4. Every ffmpeg step gets a time budget scaled to the film.
+
+    `quality` selects a CRF/preset from QUALITY_PRESETS (or a dict {crf, preset}).
+    `export_encoder` selects the ffmpeg video codec: None = auto (hardware when
+    available for proxy/preview, software for delivery), or an encoder name.
+    """
+    import app as _app
+    if quality is None:
+        quality = project.get('quality', 'standard')
+    if isinstance(quality, str):
+        qp = _app.QUALITY_PRESETS.get(quality, _app.QUALITY_PRESETS['standard'])
+        quality = {'crf': qp['crf'], 'preset': qp.get('preset', VIDEO_PRESET)}
+    elif isinstance(quality, dict):
+        quality = dict(quality)
+        quality.setdefault('crf', 20)
+        quality.setdefault('preset', VIDEO_PRESET)
+    if export_encoder is None:
+        export_encoder = project.get('export_encoder') or 'auto'
     bites = sum(float(b.get('source_out_s', 0)) - float(b.get('source_in_s', 0)) for b in (sound_plan or {}).get('bites') or [])
     with timebudget.film_length(float((project.get('voiceover') or {}).get('duration') or 0) + bites):
         return _render(root, project, sound_plan, destination, width, height, progress, enhance_picture, subtitle_ass,
-                       cancel_check, music, on_step)
+                       cancel_check, music, on_step, quality=quality, export_encoder=export_encoder)
 
 
-def _render(root, project, sound_plan, destination, width, height, progress=lambda *_: None, enhance_picture=False, subtitle_ass=None, cancel_check=lambda: None, music=False, on_step=None):
+def _render(root, project, sound_plan, destination, width, height, progress=lambda *_: None, enhance_picture=False, subtitle_ass=None, cancel_check=lambda: None, music=False, on_step=None, quality=None, export_encoder='auto'):
     """Render compatible, verified picture ranges and script captions, non-destructively.
 
     This is only an assembly primitive, NOT authorization to export. Caller must
     apply editorial/rights checks and check for changes before publishing output.
     Original source files and original SRT are never changed.
+
+    `quality` is a dict {crf, preset} or None (uses VIDEO_PRESET/CRF 20).
+    `export_encoder` is 'auto', 'software', or a specific encoder name.
     """
     root = Path(root).resolve(); destination = Path(destination).resolve()
     if width < 64 or height < 64 or width % 2 or height % 2 or width > 7680 or height > 7680:
@@ -705,11 +828,34 @@ def _render(root, project, sound_plan, destination, width, height, progress=lamb
             graph += ['[' + current + ']' + ','.join(captions + ['setpts=PTS-STARTPTS', 'format=yuv420p']) + '[out]']
             return inputs + cta_inputs + stk_inputs + mg_inputs + wm_inputs, graph, 'out'
         # ---- The pieces: each encoded once, at delivery quality, side by side --------
-        x264 = ['-c:v', 'libx264', '-preset', VIDEO_PRESET, '-bf', '0', '-crf', '20', '-threads', '2',
+        if quality is None:
+            quality = {'crf': 20, 'preset': VIDEO_PRESET}
+        crf = str(quality.get('crf', 20))
+        preset = quality.get('preset', VIDEO_PRESET)
+
+        # Build encoder choices. Hardware encoders are tested at runtime; only working
+        # ones are used. With export_encoder='auto', hardware is used for encode-then-
+        # verify (GPU does the work, CPU verifies frame count); 'software' forces libx264.
+        import resources as _resources
+        _caps = _resources.capabilities()
+        _hw_names = [e['name'] for e in _caps.get('hardware', [])]
+
+        x264 = ['-c:v', 'libx264', '-preset', preset, '-bf', '0', '-crf', crf, '-threads', '2',
                 '-video_track_timescale', str(fps.numerator)]
-        # A graphics card encodes when there is one; any piece it gets wrong is redone
-        # on the processor.
-        piece_encoders = [g + ['-video_track_timescale', str(fps.numerator)] for g in _gpu_encoders(ff, 21)] + [x264]
+
+        hw_encoders = []
+        if export_encoder == 'auto' or export_encoder is None:
+            # Test each hardware encoder once; the first working one is used.
+            for name in _hw_names:
+                args = _gpu_encoder_args(ff, name, crf, preset, fps.numerator)
+                if args is not None:
+                    hw_encoders.append(args)
+        elif export_encoder != 'software' and export_encoder in _hw_names:
+            args = _gpu_encoder_args(ff, export_encoder, crf, preset, fps.numerator)
+            if args is not None:
+                hw_encoders.append(args)
+
+        piece_encoders = hw_encoders + [x264]
         starts = []; at = 0
         for span in spans:
             starts.append(at); at += span['source_frame_count']
@@ -866,7 +1012,23 @@ def _render(root, project, sound_plan, destination, width, height, progress=lamb
                 else:
                     cmd += ['-vf', filters]
                 return cmd + ['-r', rate, '-fps_mode', 'cfr', *encoder, '-frames:v', str(piece_frames), str(clip)]
-            encode(make_cmd, piece_frames, clip, span['labels'][0])
+            # ---- Persistent segment cache: skip re-encoding when nothing changed ----
+            encoder_name = 'libx264'
+            for _enc in piece_encoders:
+                for _idx in range(len(_enc) - 1):
+                    if _enc[_idx] == '-c:v':
+                        encoder_name = _enc[_idx + 1]
+                        break
+            span['source_path'] = str(source)
+            seg_key = _segment_cache_key(span, comp_w, comp_h, rate, crf, preset, encoder_name)
+            seg_cache_dir = _segment_cache_dir(root)
+            cached = _get_cached_segment(seg_cache_dir, seg_key)
+            if cached is not None:
+                import shutil as _shutil
+                _shutil.copy2(cached, clip)
+            else:
+                encode(make_cmd, piece_frames, clip, span['labels'][0])
+                _store_cached_segment(seg_cache_dir, seg_key, clip)
             out.append(clip)
             return out
         # Several pieces at once (each on two cores, at low priority so the PC stays

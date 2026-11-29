@@ -79,7 +79,8 @@ class DocumentaryRenderJob:
                 self.update(stage='Assembling documentary',progress=round(5+55*index/max(1,total),1),detail=f'Picture segment {min(index,total)} of {total} done.')
             result = render(self.root,self.project,self.sound_plan,candidate,self.width,self.height,progress,
                             enhance_picture=self.options['enhance_picture'],subtitle_ass=self.subtitle_ass,
-                            cancel_check=self.check_cancelled,music=self.options.get('music') is True,on_step=step)
+                            cancel_check=self.check_cancelled,music=self.options.get('music') is True,on_step=step,
+                            quality=self.options.get('quality'),export_encoder=self.options.get('export_encoder','auto'))
             self.update(stage='Final checks',progress=95,detail='Checking the saved project and inputs.')
             self.check_cancelled()
             if before != self.signatures(): raise ValueError('An input changed during rendering; no MP4 was published.')

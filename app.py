@@ -121,7 +121,7 @@ SIZE_ALIASES={'2k':'1440p'}
 # rate, aspect, audio or a single frame's timing; they are picture-quality settings only.
 PICTURE_UPSCALERS={'auto':'Decide from the source','realesrgan':'Real-ESRGAN (AI)','lanczos':'Lanczos (no AI)'}
 FRAMING_MODES={'auto':'Fit, crop or blur by source shape','fit':'Fit whole frame','crop':'Crop to fill','blur':'Blurred background'}
-QUALITY_PRESETS={'high':{'crf':18,'audio_kbps':256,'label':'High'},"standard":{'crf':20,'audio_kbps':192,'label':'Standard'},'compact':{'crf':23,'audio_kbps':160,'label':'Compact'}}
+QUALITY_PRESETS={'high':{'crf':18,'audio_kbps':256,'label':'High Quality'},'standard':{'crf':20,'audio_kbps':192,'label':'Standard'},'compact':{'crf':23,'audio_kbps':160,'label':'Fast'},'fast':{'crf':23,'audio_kbps':160,'label':'Fast'}}
 def valid_size(size):
  """True for a named target or an explicit WxH in a sane range."""
  size=str(size or '').strip()
@@ -326,6 +326,9 @@ def save(p):
  inputs_changed=(last!=current)
  p['_editor_input_signature']=current
  p['updated']=time.time();write(folder(p['id'])/'project.json',p)
+ with _PUBLIC_LOCK:
+  for key in list(_PUBLIC_CACHE):
+   if key[0]==pid_s:_PUBLIC_CACHE.pop(key,None)
  # Keep a recoverable copy after every successful save. Best effort by design: a
  # project that cannot write history must still save. The snapshot is taken after the
  # write so it always records a state the app has already accepted.
@@ -691,6 +694,7 @@ def _reading(pid):
  return contextlib.nullcontext()
 
 _RESULT_CACHE={};_RESULT_LOCK=threading.Lock()
+_PUBLIC_CACHE={};_PUBLIC_LOCK=threading.Lock()
 def _remembered(kind,p,extra,compute,ttl=15.0):
  """Reuse a slow, read-only result while the production is byte-for-byte unchanged.
 
@@ -860,6 +864,11 @@ def _script_reading_uncached(p, include_shots=False):
  return result
 
 def public(p):
+ pid=p.get('id');updated=p.get('updated',0)
+ cache_key=(pid,updated)
+ with _PUBLIC_LOCK:
+  hit=_PUBLIC_CACHE.get(cache_key)
+  if hit is not None:return copy.deepcopy(hit)
  d=copy.deepcopy(p)
  from caption_layout import caption_phrases
  d['caption_phrases']=caption_phrases((p.get('srt') or {}).get('blocks',[]))
@@ -992,6 +1001,10 @@ def public(p):
  except Exception:
   d['sfx_library']={'categories':[],'total_count':0}
   d['sfx_timeline']={'auto_overrides':{},'manual_clips':[]}
+ with _PUBLIC_LOCK:
+  if len(_PUBLIC_CACHE)>64:
+   for old in sorted(_PUBLIC_CACHE)[:16]:_PUBLIC_CACHE.pop(old,None)
+  _PUBLIC_CACHE[cache_key]=copy.deepcopy(d)
  return d
 
 @app.get('/')
@@ -3466,6 +3479,23 @@ def speech_setup_start():
 @app.get('/api/settings')
 def get_settings():
  return jsonify(SETTINGS.as_dict())
+
+@app.get('/api/export-settings')
+def export_settings():
+    """Available export quality presets and hardware encoders for this machine."""
+    import resources as _resources
+    caps = _resources.capabilities()
+    return jsonify({
+        'quality_presets': {k: {'crf': v['crf'], 'label': v['label']} for k, v in QUALITY_PRESETS.items()},
+        'encoders': {
+            'software': caps.get('software', {'name': 'libx264', 'kind': 'software', 'vendor': '', 'quality': 100}),
+            'hardware': caps.get('hardware', []),
+            'hardware_available': caps.get('hardware_available', False),
+            'cores': caps.get('cores', 2),
+            'planning_cores': caps.get('planning_cores', 1),
+            'gpu': caps.get('gpu', {'name': '', 'vram_mb': None, 'detected': False}),
+        }
+    })
 
 @app.patch('/api/settings')
 def update_settings():
@@ -6085,7 +6115,7 @@ def start_documentary_final(pid,p,data):
      raise
   from documentary_music import music_path,settings as music_settings
   music=music_settings(p);use_music=bool(music['enabled'] and music['present'] and music_path(root).is_file())
-  job=DocumentaryRenderJob(root,p,plan,width,height,{'enhance_picture':data.get('enhance_picture') is True,'srt_subtitles':burn_srt,'music':use_music},subtitle_ass,adjusted,current,publish,lambda state:write(root/'render_status.json',state))
+  job=DocumentaryRenderJob(root,p,plan,width,height,{'enhance_picture':data.get('enhance_picture') is True,'srt_subtitles':burn_srt,'music':use_music,'quality':data.get('quality',p.get('quality','standard')),'export_encoder':data.get('export_encoder','auto')},subtitle_ass,adjusted,current,publish,lambda state:write(root/'render_status.json',state))
   JOBS[pid]=job;job.start();_hold_queue_during(job);return jsonify({'render':job.snapshot()}),202
  except (ValueError,OSError,KeyError,TypeError) as e:raise BadRequest(str(e))
 
