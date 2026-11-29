@@ -1693,6 +1693,9 @@
 /* ---- LUT monitor filter overlay hint ---- */
 #lut-monitor-svg{filter:url(#lut-monitor-filter)}
 
-
-
-
+/* The empty project list also offers the finished showcase, so the film is
+   reachable without first creating a project. */
+.home-none .home-showcase{display:inline-flex;align-items:center;gap:6px;margin-top:10px;
+  background:#e5a93b;color:#121824;font-weight:600;font-size:13px;
+  text-decoration:none;padding:9px 16px;border-radius:8px}
+.home-none .home-showcase:hover{filter:brightness(1.08)}

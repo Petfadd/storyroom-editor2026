@@ -70,7 +70,9 @@ function renderHome(){
  document.querySelectorAll('[data-home-nav]').forEach(b=>b.classList.toggle('is-on',(b.dataset.homeNav==='all')===homeShowAll));
  const more=document.getElementById('home-more-all');
  if(more){more.hidden=homeShowAll||!!homeQuery.trim()||all.length<=HOME_RECENT;more.textContent=`Show all ${all.length} projects`}
- const html=rows.map(homeCardHTML).join('')||(total?'<p class="home-none">No project matches that search.</p>':'<p class="home-none">No projects yet. Click <b>Create project</b> to start your first film.</p>');
+ const emptyState='<p class="home-none">No projects yet. Click <b>Create project</b> to start your first film.</p>'
+  +'<p class="home-none"><a class="home-showcase" href="/showcase">Watch the two-minute showcase</a></p>';
+ const html=rows.map(homeCardHTML).join('')||(total?'<p class="home-none">No project matches that search.</p>':emptyState);
  if(grid.dataset.html!==html){grid.innerHTML=html;grid.dataset.html=html}
 }
 function setHomeView(all){homeShowAll=!!all;renderHome();document.getElementById('home-main')?.scrollTo?.({top:0})}

@@ -46,7 +46,7 @@
 
   <div class="bar">
     <a class="btn" href="/media/showcase.mp4?download=1" download="showcase_2min.mp4">Download the file</a>
-    <span class="meta">1280×720 · 24 fps · 2:00 · 2.7 MB</span>
+    <span class="meta">2:00 · 24 fps · two sizes available</span>
   </div>
 
   <p id="err"></p>
@@ -54,10 +54,21 @@
 <script>
   const v = document.getElementById('v');
   const err = document.getElementById('err');
+  let triedLight = false;
+
+  // The 720p original is High profile; some browsers and preview hosts refuse it.
+  // Fall back once to the 960x540 Main-profile copy before giving up.
   v.addEventListener('error', () => {
+    if (!triedLight) {
+      triedLight = true;
+      v.src = '/media/showcase-web.mp4';
+      v.load();
+      v.play().catch(() => {});
+      return;
+    }
     err.style.display = 'block';
-    err.innerHTML = 'The browser could not play this file here. '
-      + 'Use “Download the file” above, or open <code>/media/showcase.mp4</code> directly.';
+    err.innerHTML = 'This browser will not play the film inline. '
+      + 'Use “Download the file” above and open it in your own player.';
   });
 </script>
 </body>

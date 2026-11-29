@@ -1055,9 +1055,15 @@ def showcase_page():
  return render_template('showcase.html')
 
 @app.get('/media/showcase.mp4')
+@app.get('/media/showcase-web.mp4')
 def showcase_video():
- """Serve the reel with byte-range support so it can be scrubbed."""
- path=BASE/'demos'/'showcase_2min.mp4'
+ """Serve the reel with byte-range support so it can be scrubbed.
+
+ `/media/showcase-web.mp4` is the 960x540 Main-profile copy: smaller, and safer
+ for browsers and preview hosts that refuse the 720p High-profile original.
+ """
+ web=request.path.endswith('showcase-web.mp4')
+ path=BASE/'demos'/('showcase_2min_web.mp4' if web else 'showcase_2min.mp4')
  if not path.is_file():
   return jsonify({'ok':False,'detail':'the showcase has not been built yet'}),404
  return send_file(path,mimetype='video/mp4',conditional=True,
