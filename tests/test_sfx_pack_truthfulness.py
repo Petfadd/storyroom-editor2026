@@ -237,3 +237,36 @@ def test_archive_with_a_missing_sound_is_refused(pack):
             zf.writestr(n, data)
     ok, detail = S._verify_archive(archive)
     assert not ok, detail
+
+
+def test_saving_a_manual_clip_keeps_the_other_cue_choices(pack):
+    """Placing a sound must not un-mute cues the editor already silenced.
+
+    The SFX pane writes the whole timeline back on every edit. It used to send an
+    empty override map each time, so adding one clip re-enabled every muted
+    automatic cue in the film. The pane now round-trips what it read.
+    """
+    timeline = {
+        'auto_overrides': {'auto:mg:1:0': {'muted': True}, 'auto:nl:2': {'gain_db': -6}},
+        'manual_clips': [],
+    }
+    project = {'id': 'p'}
+    S.set_project_sfx_timeline(project, timeline)
+    stored = S.get_project_sfx_timeline(project)
+    # what the pane loads, then what it saves after adding a clip
+    overrides = stored['auto_overrides']
+    clips = list(stored['manual_clips'])
+    clips.append({'id': 'm1', 'sound_id': 'ed_soft_tick', 'start_s': 1.5, 'gain_db': 0})
+    S.set_project_sfx_timeline(project, {'auto_overrides': overrides, 'manual_clips': clips})
+    after = S.get_project_sfx_timeline(project)
+    assert after['auto_overrides'] == timeline['auto_overrides']
+    assert [c['id'] for c in after['manual_clips']] == ['m1']
+    # The server round-trips correctly, so the damage was in the pane. Hold the
+    # pane to it: it must read the map back and send what it read, never `{}`.
+    pane = (Path(S.__file__).resolve().parent / 'static' / 'sfx_filters.js').read_text(encoding='utf-8')
+    assert 'state.sfxOverrides = data.auto_overrides' in pane, \
+        'the SFX pane never loads the saved cue overrides'
+    assert 'auto_overrides: state.sfxOverrides' in pane, \
+        'the SFX pane sends an empty override map, which un-mutes every silenced cue'
+    assert 'auto_overrides: {}' not in pane, \
+        'the SFX pane still hardcodes an empty override map' 

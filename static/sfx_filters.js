@@ -36,6 +36,7 @@
     previewSoundId: null, // currently previewing sound id
     draggingSFX: null,    // {sound_id, name, ...} being dragged
     sfxClips: [],         // clips on #sfx-track: {id, sound_id, name, start_s, duration_s, ...}
+    sfxOverrides: {},     // per-cue mute/level choices; must survive manual clip edits
     playheadTime: 0,      // current timeline playhead seconds
     isPlaying: false,
     rafId: null,
@@ -562,6 +563,9 @@ function escHtml(t) {
         muted: !!c.muted,
         manual: true,
       }));
+      // Keep the per-cue choices we did not edit. Writing an empty map back would
+      // silently turn every muted cue back on.
+      state.sfxOverrides = data.auto_overrides || {};
     } catch (e) {
       state.sfxClips = [];
     }
@@ -708,7 +712,7 @@ function escHtml(t) {
     try {
       await api(`/api/sfx/timeline?pid=${encodeURIComponent(state.projectId)}`, {
         method: 'POST',
-        body: { timeline: { auto_overrides: {}, manual_clips: state.sfxClips.map(c => ({
+        body: { timeline: { auto_overrides: state.sfxOverrides || {}, manual_clips: state.sfxClips.map(c => ({
           id: c.id, sound_id: c.sound_id, name: c.name,
           start_s: c.start_s, duration_s: c.duration_s,
           gain_db: c.gain_db, fade_in_s: c.fade_in_s, fade_out_s: c.fade_out_s,
