@@ -16,8 +16,8 @@ that fails was already failing before this branch started.
 
 | # | Requirement | Verdict | Evidence |
 |---|---|---|---|
-| 1 | Sounds recovered from the reference stems, exact and provable | **PASS** | All 31 `recovered_individual` entries verify against their cited stem at the cited offset, normalised cross-correlation **31/31 > 0.9** (most 0.98–1.00). |
-| 2 | No duplicated or leftover files shipped | **PARTIAL** | The 16 `data/cinematic_sfx/*.wav` are byte-identical (SHA-256) to `Storyroom_Clean_SFX_Samples.zip` and are *still served to the UI* (see F3). Nothing else is duplicated. |
+| 1 | Sounds recovered from the reference sources, exact and provable | **PASS** | 31/31 documentary stem recoveries verify at their cited offset (NCC > 0.9); 49/49 motion-graphics cues verify against their source video (NCC > 0.95), and a test re-extracts one at test time. |
+| 2 | No duplicated or leftover files shipped | **PASS** | The 16 synthesized files are deleted and `data/cinematic_sfx/` is rebuilt from the reference videos (49 cues, 9 duplicates rejected). `Storyroom_Clean_SFX_Samples.zip` remains at the repo root as an artifact, unreferenced by the app. |
 | 3 | Supplier library usable in the editor | **PASS** | 115 sounds, every one `verify_state 'ok'`; one flat searchable list, category filter, preview, drag and "+" placement all round-trip through the live API. |
 | 4 | Published pack downloadable | **BLOCKED** | Release `sfx-pack-v2` exists (id 461948021) with **0 assets**. Uploads are impossible from this sandbox; the zip is fully in git (15 191 838 B, no LFS) as the fallback. |
 | 5 | Six approved animated name-label designs | **PASS** | `scripts/verify_name_labels_in_documentary.py --keep` PASSED: 630 export frames, all six designs land in their own window, own-ink 13.3–28.6 vs next-best 55.3–80.0, **0 stray-ink frames**. Contact sheet committed. |
@@ -58,24 +58,22 @@ returned `auto_overrides: {}`.
 The server and `set_project_sfx_timeline` were both correct — the damage was entirely
 in the pane. It now loads the map and sends back what it read (`72b0737`).
 
-### F3 — The synthesized approximations are still live in the UI *(open)*
+### F3 — The synthesized approximations were live in the UI *(fixed)*
 
-**Severity: medium.** `motion_sfx.SFX_DIR` points at `data/cinematic_sfx/`, and
-`GET /api/motion-graphics/sfx/01_findings_entry_swish.wav` returns **200, 40 364 B**
-right now. `sfx_library._CINEMATIC_NAMES` also labels those 16 files as ordinary
-library sounds ("Findings Panel Swish", category "Whooshes & Sweeps").
+**Severity was: medium.** `motion_sfx.SFX_DIR` pointed at `data/cinematic_sfx/`, so the
+sixteen synthesized approximations were what the app *played* for motion-graphics
+accents. They were excluded from pack v2 and honestly labelled in their manifest, but
+they were still the working sound.
 
-The manifest and README correctly say these are synthesized approximations, and they
-are excluded from pack v2 — but the product still *plays* them for motion-graphics
-accents. That is the "must not ship as extracted sounds" item: they are shipped as
-working sound, not as reference material. Two honest options, needs a product
-decision:
+**Fixed when the reference videos arrived.** All sixteen were measured against the
+real events in the demos: **none of them matches any event** (waveform NCC −0.07 to
+0.02), and several declared durations were wrong by more than an order of magnitude —
+`06_turning_point_impact.wav` claims 0.46 s against a real 3.53 s impact.
 
-- keep them and label them in the picker as *synthesized approximations*, or
-- retire them and fall back to the 84 engine originals in pack v2.
-
-I have not changed this: either direction discards working audio, and the brief did
-not say which.
+`data/cinematic_sfx/` is now rebuilt from the videos: **49 unique cues** extracted from
+**59 events**, every one re-verified against its source video at the recorded timecode.
+The sixteen synthesized files are deleted, and a test fails if any untracked WAV
+reappears in that directory. See `data/cinematic_sfx/extraction.md`.
 
 ---
 
