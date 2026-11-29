@@ -1,0 +1,55 @@
+{
+ "sound_count": 49,
+ "rejected": [
+  {
+   "video": "01_person_dossier_demo.mp4",
+   "start_s": 4.14,
+   "reason": "duplicate of an earlier cue (NCC 0.9997)"
+  },
+  {
+   "video": "02_audio_transcript_911_demo.mp4",
+   "start_s": 0.07,
+   "reason": "speech-like: sustained, slow attack, syllable-rate modulation"
+  },
+  {
+   "video": "03_conflicting_accounts_demo.mp4",
+   "start_s": 5.64,
+   "reason": "duplicate of an earlier cue (NCC 0.9993)"
+  },
+  {
+   "video": "03_conflicting_accounts_demo.mp4",
+   "start_s": 10.98,
+   "reason": "duplicate of an earlier cue (NCC 0.8137)"
+  },
+  {
+   "video": "03_conflicting_accounts_demo.mp4",
+   "start_s": 11.23,
+   "reason": "duplicate of an earlier cue (NCC 0.9236)"
+  },
+  {
+   "video": "03_message_thread_demo.mp4",
+   "start_s": 2.25,
+   "reason": "duplicate of an earlier cue (NCC 0.9417)"
+  },
+  {
+   "video": "03_message_thread_demo.mp4",
+   "start_s": 3.59,
+   "reason": "duplicate of an earlier cue (NCC 0.9999)"
+  },
+  {
+   "video": "05_evidence_analysis_demo.mp4",
+   "start_s": 12.46,
+   "reason": "duplicate of an earlier cue (NCC 0.9247)"
+  },
+  {
+   "video": "05_evidence_analysis_demo.mp4",
+   "start_s": 14.92,
+   "reason": "duplicate of an earlier cue (NCC 1.0000)"
+  },
+  {
+   "video": "06_case_turning_point_demo.mp4",
+   "start_s": 12.03,
+   "reason": "duplicate of an earlier cue (NCC 0.9988)"
+  }
+ ]
+}

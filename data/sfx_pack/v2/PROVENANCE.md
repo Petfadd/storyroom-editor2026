@@ -4,7 +4,7 @@
 
 ## What was wrong in v1
 
-- 16 files were called "extracted from the original cinematic motion graphics design". They are byte-identical to Storyroom_Clean_SFX_Samples.zip, whose own README says they are synthesized approximations. They are not in v2.
+- 16 files were called "extracted from the original cinematic motion graphics design". They are byte-identical to Storyroom_Clean_SFX_Samples.zip, whose own README says they are synthesized approximations. They are not in v2, and they no longer ship anywhere: `data/cinematic_sfx/` has been rebuilt from the reference videos (see `data/cinematic_sfx/extraction.md`).
 - 2 complete 180-second documentary stems were listed as ordinary sounds. They are not in v2; the individual effects that isolate cleanly from them are, under "Recovered from Stems".
 
 ## Recovered individuals
