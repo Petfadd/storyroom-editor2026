@@ -22,9 +22,9 @@ import tempfile
 
 import imageio_ffmpeg
 import numpy as np
-from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
-from motion_templates import Element, Sequence
+from motion_templates import Sequence
 
 BASE = Path(__file__).resolve().parent
 FONT_DIR = BASE / 'static' / 'fonts'

@@ -24,18 +24,22 @@ def status(root, pid, updated):
     return result
 
 
-def start(root, project, on_complete):
+_PREVIEW_RESOLUTIONS={'full':1.0,'half':0.5,'quarter':0.25}
+
+def start(root, project, on_complete, resolution='half'):
     root=Path(root);pid=project['id'];updated=project['updated']
+    res=float(_PREVIEW_RESOLUTIONS.get(resolution,0.5))
     with GUARD:
         existing=JOBS.get(pid)
         if existing and existing['status'] in ('queued','running'):
             raise ValueError('A smooth preview is already being prepared. Please wait.')
-        job={'status':'queued','progress':0,'updated':updated,'detail':'Preparing a temporary preview.'};JOBS[pid]=job
-    threading.Thread(target=_run,args=(root,project,job,on_complete),daemon=True,name='preview-'+pid).start()
+        job={'status':'queued','progress':0,'updated':updated,'detail':'Preparing a temporary preview.',
+             'resolution':resolution};JOBS[pid]=job
+    threading.Thread(target=_run,args=(root,project,job,on_complete,res),daemon=True,name='preview-'+pid).start()
     return dict(job)
 
 
-def _run(root,p,job,on_complete):
+def _run(root,p,job,on_complete,resolution=0.5):
     ff=imageio_ffmpeg.get_ffmpeg_exe();base=root/'.cache/continuous_preview';base.mkdir(parents=True,exist_ok=True)
     work=base/('work-'+uuid.uuid4().hex);work.mkdir();segments=[]
     def update(**kw):
@@ -53,8 +57,11 @@ def _run(root,p,job,on_complete):
             if a['kind'] not in ('video','image'):raise ValueError(f'Scene {i+1} has unsupported media.')
             last=s['frame_out']
         # Fixed light-weight geometry preserves project aspect without changing export settings.
+        # resolution: 1.0=full (640p), 0.5=half (320p), 0.25=quarter (160p)
         aspects={'landscape':(16,9),'portrait':(9,16),'square':(1,1),'vertical_4_5':(4,5),'cinema':(239,100)}
-        aw,ah=aspects.get(p.get('format'),(16,9));w=max(2,int(640*aw/max(aw,ah))//2*2);h=max(2,int(640*ah/max(aw,ah))//2*2)
+        aw,ah=aspects.get(p.get('format'),(16,9))
+        base_w=max(2,int(640*aw/max(aw,ah))//2*2);base_h=max(2,int(640*ah/max(aw,ah))//2*2)
+        w=max(2,int(base_w*resolution)//2*2);h=max(2,int(base_h*resolution)//2*2)
         is_portrait_9_16 = p.get('format') == 'portrait'
         portrait_blur = bool(p.get('portrait_blur', True))
         cw = w

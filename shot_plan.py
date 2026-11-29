@@ -20,6 +20,8 @@ for an approved choice, because a row with no source file is a named gap.
 import csv, io, json, math
 from pathlib import Path
 
+from picture_flow import _analysis
+
 FPS = 30
 def _clock(ms):
     h, rem = divmod(int(ms), 3600000)
@@ -29,17 +31,6 @@ def _clock(ms):
 
 
 MIN_SHOT = 0.4  # shorter than this is detector noise, not a usable picture
-
-
-def _analysis(root):
-    path = Path(root) / 'reviews/Full_source_analysis.json'
-    if not path.is_file():
-        return {}
-    try:
-        data = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return {}
-    return {s.get('file'): s for s in data.get('sources', []) if s.get('complete_decode_success')}
 
 
 def _black_overlap(source, start, end):

@@ -693,7 +693,7 @@ def mix_project_sfx_with_master_audio(project: dict, root: Path, master_audio_pa
     extra_accents = _plan_transition_and_label_accents(project, Path(root))
     import sfx_library as SFXLIB
     sfx_tl = SFXLIB.get_project_sfx_timeline(project)
-    has_tl_sfx = bool(sfx_tl.get('manual_clips')) or bool(sfx_tl.get('auto_overrides'))
+    has_tl_sfx = bool(sfx_tl)
     if not seq_pairs and not extra_accents and not has_tl_sfx:
         return None
 
