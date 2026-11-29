@@ -53,6 +53,14 @@ SFX_PACK_RELEASE_REPO = 'Petfadd/storyroom-editor2026'
 SFX_PACK_RELEASE_TAG = 'sfx-pack-v2'
 SFX_PACK_ASSET_NAME = 'storyroom-sfx-pack-v2.zip'
 SFX_PACK_RELEASE_URL = f'https://github.com/{SFX_PACK_RELEASE_REPO}/releases/download/{SFX_PACK_RELEASE_TAG}/{SFX_PACK_ASSET_NAME}'
+# The same bytes at an immutable, tag-pinned path inside this repository. GitHub's
+# release-asset binary upload is the preferred home, but it is a separate service from
+# the API and can be unreachable where the editor is installed. Both locations serve the
+# identical file, and whichever arrives is verified against the immutable reference
+# manifest before a single sound is installed, so a fallback cannot admit different
+# material.
+SFX_PACK_RAW_URL = (f'https://github.com/{SFX_PACK_RELEASE_REPO}/raw/'
+                    f'{SFX_PACK_RELEASE_TAG}/{SFX_PACK_ASSET_NAME}')
 DOWNLOAD_DIR = DATA_DIR / 'cache' / 'sfx_downloads'
 
 # Provenance kinds, in the words the library shows the user.
@@ -923,34 +931,42 @@ def _archive_candidates() -> list[Path]:
     ]
 
 
-def _download_asset(dest: Path, timeout: int = 600) -> dict:
+def _download_asset(dest: Path, timeout: int = 600, url_override: str | None = None) -> dict:
     """Download the official pack asset over HTTPS. No local shortcuts, no synthesis."""
     import urllib.error
     import urllib.request
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_suffix('.part')
-    request = urllib.request.Request(SFX_PACK_RELEASE_URL, headers={
-        'User-Agent': 'Storyroom-Editor-SFX-Restore/2',
-        'Accept': 'application/octet-stream',
-    })
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response, open(tmp, 'wb') as out:
-            total = int(response.headers.get('Content-Length') or 0)
-            done = 0
-            while True:
-                chunk = response.read(1 << 20)
-                if not chunk:
-                    break
-                out.write(chunk)
-                done += len(chunk)
-                if done > timeout * (1 << 20) * 60:      # a hard cap on nonsense sizes
-                    raise OSError('The download is far larger than the pack; stopped.')
-        tmp.replace(dest)
-        return {'ok': True, 'source': SFX_PACK_RELEASE_URL, 'bytes': dest.stat().st_size, 'declared_bytes': total,
-                'path': str(dest)}
-    except (urllib.error.URLError, OSError, ValueError) as err:
-        tmp.unlink(missing_ok=True)
-        return {'ok': False, 'source': SFX_PACK_RELEASE_URL, 'error': str(err)}
+    urls = [SFX_PACK_RELEASE_URL, SFX_PACK_RAW_URL]
+    if url_override:
+        urls.insert(0, url_override)
+    errors = []
+    for url in urls:
+        tmp = dest.with_suffix('.part')
+        request = urllib.request.Request(url, headers={
+            'User-Agent': 'Storyroom-Editor-SFX-Restore/2',
+            'Accept': 'application/octet-stream',
+        })
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response, open(tmp, 'wb') as out:
+                total = int(response.headers.get('Content-Length') or 0)
+                done = 0
+                while True:
+                    chunk = response.read(1 << 20)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    done += len(chunk)
+                    if done > timeout * (1 << 20) * 60:      # a hard cap on nonsense sizes
+                        raise OSError('The download is far larger than the pack; stopped.')
+            tmp.replace(dest)
+            return {'ok': True, 'source': url, 'bytes': dest.stat().st_size,
+                    'declared_bytes': total, 'path': str(dest),
+                    'tried': [e['source'] for e in errors]}
+        except (urllib.error.URLError, OSError, ValueError) as err:
+            tmp.unlink(missing_ok=True)
+            errors.append({'source': url, 'error': str(err)})
+    return {'ok': False, 'source': SFX_PACK_RELEASE_URL, 'error': errors[-1]['error'],
+            'tried': errors}
 
 
 def _verify_archive(path: Path) -> tuple[bool, str]:
@@ -1090,12 +1106,19 @@ def download_repair_pack(progress_cb=None, offline_ok: bool = True,
             break
     if archive is None:
         dest = DATA_DIR / SFX_PACK_ASSET_NAME
-        attempt = _download_asset(dest)
+        attempt = _download_asset(dest, url_override=url)
         report['download'] = attempt
         if not attempt.get('ok'):
             report['failed'] = [{'id': sid, 'reason': status[sid]['reason']} for sid in broken]
-            report['error'] = (f'Could not obtain the official SFX pack. It was not bundled and '
-                               f'the download failed: {attempt.get("error")}')
+            tried = attempt.get('tried') or [{'source': attempt.get('source'),
+                                              'error': attempt.get('error')}]
+            report['error'] = (
+                'Could not obtain the official SFX pack. It is not bundled with this '
+                'installation and no published copy could be downloaded. Nothing was '
+                'written and no checksum was changed.\n'
+                + '\n'.join(f'  {row.get("source")}: {row.get("error")}' for row in tried)
+                + ('\nReinstall Storyroom, or place the official '
+                   f'{SFX_PACK_ASSET_NAME} in {DATA_DIR}, then restore again.'))
             report['skipped'] = report['already_valid']
             report['repaired'] = 0
             return report

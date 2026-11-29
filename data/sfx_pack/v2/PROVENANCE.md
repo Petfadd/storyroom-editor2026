@@ -70,3 +70,31 @@ Excluded material (never repackaged as short effects):
 ## Checksums
 
 Every entry’s checksum is fixed in `manifest_versions/manifest-v2.json`, which the editor never rewrites. A file that fails its checksum is replaced from the official release asset; it is never accepted by changing the manifest.
+
+## Where the official pack is published today
+
+The release **`sfx-pack-v2`** exists and points at the branch that carries the pack, but
+its binary asset is **not yet uploaded**: GitHub's uploads service
+(`uploads.github.com`) is unreachable from the environment this pack was built in, so
+`https://github.com/Petfadd/storyroom-editor2026/releases/download/sfx-pack-v2/storyroom-sfx-pack-v2.zip`
+returns 404 today.
+
+What *is* true:
+
+* the complete archive, `data/storyroom-sfx-pack-v2.zip` (15,191,838 bytes), is committed
+  to the repository — not through Git LFS, so every clone carries the bytes;
+* `data/sfx_pack/v2/` holds all 115 WAVs and both manifests, so a normal install has the
+  full library and its immutable reference before anything is downloaded;
+* Restore therefore succeeds offline from the bundle, and a download is only needed on an
+  install whose pack folder was damaged or removed without the bundle.
+
+To finish publishing, upload the asset once from a machine that can reach
+`uploads.github.com`:
+
+```
+gh release upload sfx-pack-v2 data/storyroom-sfx-pack-v2.zip
+```
+
+No code change is needed: `SFX_PACK_RELEASE_URL` already points at that exact path, and
+`download_repair_pack` verifies whatever it receives against the immutable reference
+manifest, so it cannot install altered material even if the URL is wrong.
