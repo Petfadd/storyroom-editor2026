@@ -180,3 +180,184 @@ class ReviewPreviewDrawsApprovedOverlays(unittest.TestCase):
             # pixels by tens of levels and touches thousands of them.
             self.assertGreater(int((delta > 8).any(axis=2).sum()), 1000,
                                'too few pixels changed for a drawn name label')
+
+
+class PreviewAndExportDrawTheSameLabel(unittest.TestCase):
+    """Preview/export consistency, measured rather than asserted.
+
+    The review used to be a cut-only encode while the export drew the designed film,
+    so the two showed different pictures. They now share one composition path; this
+    proves it on pixels by building the SAME project both ways and comparing where the
+    name label's ink lands.
+    """
+
+    def test_the_label_lands_in_the_same_place_in_the_review_and_the_export(self):
+        import tempfile, subprocess
+        from pathlib import Path
+        import imageio_ffmpeg, av, numpy as np
+        from documentary_storyboard import prepare
+        from documentary_preview import build as build_preview
+        from documentary_final_renderer import render as render_export
+
+        W, H = 320, 180
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for sub in ('sources', 'inputs', 'renders'):
+                (root / sub).mkdir()
+            ff = imageio_ffmpeg.get_ffmpeg_exe()
+            subprocess.run([ff, '-v', 'error', '-y',
+                            '-f', 'lavfi', '-i', f'testsrc2=s={W}x{H}:r=30:d=6',
+                            '-f', 'lavfi', '-i', 'sine=frequency=880:duration=6:sample_rate=48000',
+                            '-c:v', 'libx264', '-threads', '2', '-c:a', 'aac', '-shortest',
+                            str(root / 'sources/S01.mp4')], check=True)
+            subprocess.run([ff, '-v', 'error', '-y', '-f', 'lavfi',
+                            '-i', 'sine=frequency=440:duration=5:sample_rate=48000',
+                            '-c:a', 'pcm_s16le', str(root / 'inputs/voice.wav')], check=True)
+            # Two narration beats with one sound bite between them, written as the
+            # production script the real planner reads. Building the storyboard through
+            # that planner is what records the picture ranges the export verifies.
+            script = '\n'.join([
+                '''Beat: 001
+Type: NARRATION (VOICE OVER)
+Narration State: PLAYING
+Narration Clock: 00:00:00,000 --> 00:00:02,000
+Footage Audio: MUTED (0%)
+Video File: S01.mp4
+Source IN: 00:00:00,000
+Source OUT: 00:00:02,000
+On-screen Caption: None''',
+                '''Beat: 002
+Type: DOCUMENTARY SOUND BITE
+Narration State: PAUSED (Suspended at 00:00:02,000)
+Footage Audio: UNMUTED (100% Live Speech)
+Video File: S01.mp4
+Source IN: 00:00:03,000
+Source OUT: 00:00:05,000
+Duration: 00:00:02,000
+Speaker: Not verified
+On-screen Caption: None''',
+                '''Beat: 003
+Type: NARRATION (VOICE OVER)
+Narration State: PLAYING
+Narration Clock: 00:00:02,000 --> 00:00:04,000
+Footage Audio: MUTED (0%)
+Video File: S01.mp4
+Source IN: 00:00:02,000
+Source OUT: 00:00:04,000
+On-screen Caption: None''',
+            ])
+            project = {
+                'voiceover': {'path': 'inputs/voice.wav', 'name': 'voice.wav',
+                              'duration': 4.0},
+                'assets': [{'id': 'a', 'kind': 'video', 'name': 'S01.mp4',
+                            'original_name': 'S01.mp4', 'path': 'sources/S01.mp4',
+                            'duration': 6, 'revision': 'v'}],
+                'production_script': {'text': script},
+                'srt': {'blocks': [
+                    {'number': 1, 'start_ms': 0, 'end_ms': 2000, 'text': 'line one'},
+                    {'number': 2, 'start_ms': 2000, 'end_ms': 4000, 'text': 'line two'}]},
+                'animated_name_labels': [{
+                    'id': 'nl_manual_test', 'origin': 'manual', 'name': 'Ada Okafor',
+                    'role': 'Investigative Reporter', 'start_s': 0.8, 'duration_s': 2.4,
+                    'design': 'investigative_glass_panel', 'position': 'lower_left'}],
+                'person_overlay_settings': {'name_labels': {
+                    'enabled': True, 'default_design': 'auto_vary'}},
+            }
+            project, plan = prepare(project, root, [], [], False, lambda _p: True)
+            project['documentary_beat_review']['bite_levels'] = {'bite_1': 1.0}
+            project['script_application'] = {'mode': 'documentary_beat_review'}
+            self.assertTrue(project['scenes'])
+
+            review = root / 'renders/review.mp4'
+            review_result = build_preview(root, project, plan, review, width=W, height=H)
+            # There are two review paths. A Beat storyboard goes through the export
+            # compositor itself (`export_matched_lowres`); a legacy cut-only project
+            # goes through the cut path, which now composes the same overlays itself.
+            # Say which one ran, so this test can never silently stop covering the
+            # path without overlays.
+            self.assertEqual(review_result['renderer'], 'export_matched_lowres',
+                             'this fixture is meant to exercise the Beat review path')
+            export = root / 'renders/export.mp4'
+            render_export(root, project, plan, export, W, H)
+
+            def frame(path, index):
+                with av.open(str(path)) as media:
+                    for i, f in enumerate(media.decode(video=0)):
+                        if i == index:
+                            return f.to_ndarray(format='rgb24').astype(np.int16)
+                raise AssertionError(f'frame {index} missing from {path.name}')
+
+            import copy
+            off = copy.deepcopy(project)
+            off.setdefault('person_overlay_settings', {})['name_labels'] = {
+                'enabled': False}
+            plain_review = root / 'renders/review-off.mp4'
+            build_preview(root, off, plan, plain_review, width=W, height=H)
+            plain_export = root / 'renders/export-off.mp4'
+            render_export(root, off, plan, plain_export, W, H)
+
+            def changed(path, plain, index):
+                delta = np.abs(frame(path, index) - frame(plain, index))
+                return delta.max(axis=2) > 8
+
+            # 2.0 s is inside the manual label's 0.8-3.2 s window.
+            index = 60
+            in_review = changed(review, plain_review, index)
+            in_export = changed(export, plain_export, index)
+            self.assertGreater(int(in_review.sum()), 100,
+                               'the review drew no label ink to compare')
+            self.assertGreater(int(in_export.sum()), 100,
+                               'the export drew no label ink to compare')
+            overlap = float((in_review & in_export).sum()) / max(1, int(in_review.sum()))
+            self.assertGreater(overlap, 0.80,
+                               f'the review and the export drew the label in different '
+                               f'places ({overlap:.0%} of the review ink is also export ink)')
+
+
+class ReviewAudioCarriesTimelineSFXAtTheRightTime(unittest.TestCase):
+    """A timeline sound must be audible in the review, at the moment it was placed.
+
+    The cut-only review mixed no SFX at all before this change. Placement is measured
+    by subtracting the dry narration from the final mix and finding the loudest moment
+    of the difference: a clip placed at 0.5 s must be loudest at 0.5 s, not merely
+    "present somewhere".
+    """
+
+    def test_a_manual_clip_is_audible_at_its_own_start_time(self):
+        import tempfile, subprocess, wave
+        from pathlib import Path
+        import imageio_ffmpeg, numpy as np
+        from motion_sfx import mix_project_sfx_with_master_audio
+
+        def read(path):
+            with wave.open(str(path)) as w:
+                frames = w.getnframes()
+                channels = w.getnchannels()
+                return np.frombuffer(w.readframes(frames), dtype=np.int16) \
+                    .reshape(-1, channels).astype(np.float32)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'work').mkdir()
+            ff = imageio_ffmpeg.get_ffmpeg_exe()
+            voice = root / 'voice.wav'
+            subprocess.run([ff, '-v', 'error', '-y', '-f', 'lavfi',
+                            '-i', 'sine=frequency=440:duration=4:sample_rate=48000',
+                            '-c:a', 'pcm_s16le', str(voice)], check=True)
+            dry = read(voice).mean(axis=1)
+            for start in (0.5, 2.0):
+                project = {
+                    'motion_graphics': {'enabled': True},
+                    'sfx_timeline': {'auto_overrides': {}, 'manual_clips': [
+                        {'id': 'm1', 'sound_id': 'ed_soft_tick', 'start_s': start,
+                         'gain_db': 6}]},
+                }
+                out = mix_project_sfx_with_master_audio(
+                    project, root, voice, 4.0, root / 'work' / f'mix-{start}.wav')
+                self.assertIsNotNone(out, 'a placed clip must produce a mix')
+                mixed = read(out).mean(axis=1)
+                n = min(len(mixed), len(dry))
+                placement = float(np.argmax(np.abs(mixed[:n] - dry[:n]))) / 48000
+                self.assertAlmostEqual(
+                    placement, start, delta=0.06,
+                    msg=f'a clip placed at {start}s is loudest at {placement:.3f}s')
