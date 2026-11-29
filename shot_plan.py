@@ -17,9 +17,7 @@ every picture column left empty for the editor to decide. The empty rows are the
 point: they carry the right timing and block references and cannot be mistaken
 for an approved choice, because a row with no source file is a named gap.
 """
-import csv, io, json, math
-from pathlib import Path
-
+import csv, io
 from picture_flow import _analysis
 
 FPS = 30

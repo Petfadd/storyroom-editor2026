@@ -1697,7 +1697,7 @@ def render_filters(project, root, sound_plan, width, height, rate, work, first_i
     `cache` (a dict) keeps the plan and card files between calls for the same render.
     """
     conf = settings(project)
-    from name_label_engine import default_label_settings, plan_animated_name_labels, render_animated_label_filters
+    from name_label_engine import default_label_settings, render_animated_label_filters
     nl_cfg = default_label_settings(project)
 
     if not conf['enabled']:
