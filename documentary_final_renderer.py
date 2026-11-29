@@ -934,7 +934,14 @@ def _render(root, project, sound_plan, destination, width, height, progress=lamb
                          for s in (project.get('scenes') or []))
         import name_label_engine as _nle
         has_po_sfx = bool(_nle.default_label_settings(project).get('sfx_enabled'))
-        if has_mg_sfx or has_tr_sfx or has_po_sfx:
+        # A clip the editor placed on the SFX timeline is an explicit choice, so it
+        # must be mixed even when every automatic SFX source is switched off. Without
+        # this, turning off motion-graphics or name-label sound silently dropped
+        # every placed clip from the export.
+        from sfx_library import get_project_sfx_timeline as _sfx_tl
+        _placed = _sfx_tl(project)
+        has_placed_sfx = bool(_placed.get('manual_clips')) or bool(_placed.get('auto_overrides'))
+        if has_mg_sfx or has_tr_sfx or has_po_sfx or has_placed_sfx:
             from motion_sfx import mix_project_sfx_with_master_audio
             tl_segs = build_timeline(project, annotated).get('segments') or []
             protected_sb = [

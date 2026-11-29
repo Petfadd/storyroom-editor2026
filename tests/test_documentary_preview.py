@@ -361,3 +361,83 @@ class ReviewAudioCarriesTimelineSFXAtTheRightTime(unittest.TestCase):
                 self.assertAlmostEqual(
                     placement, start, delta=0.06,
                     msg=f'a clip placed at {start}s is loudest at {placement:.3f}s')
+
+
+class ExportMixesPlacedClipsEvenWithAutomaticSFXOff(unittest.TestCase):
+    """A placed clip is an explicit choice; switching automatic SFX off must not drop it.
+
+    The export only called the SFX mixer when motion graphics, transition audio or
+    name-label sound happened to be on. With all three off, every clip on the SFX
+    timeline vanished from the exported film without a word. The gate now also opens
+    for a placed clip. This test renders a real film and measures the audio.
+    """
+
+    def test_a_placed_clip_is_heard_with_every_automatic_source_disabled(self):
+        import tempfile, subprocess, wave
+        from pathlib import Path
+        import imageio_ffmpeg, numpy as np
+        from documentary_storyboard import prepare
+        from documentary_final_renderer import render as render_export
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for sub in ('sources', 'inputs', 'renders'):
+                (root / sub).mkdir()
+            ff = imageio_ffmpeg.get_ffmpeg_exe()
+            subprocess.run([ff, '-v', 'error', '-y', '-f', 'lavfi',
+                            '-i', 'testsrc2=s=320x180:r=30:d=6',
+                            '-f', 'lavfi', '-i', 'sine=frequency=880:duration=6:sample_rate=48000',
+                            '-c:v', 'libx264', '-threads', '2', '-c:a', 'aac', '-shortest',
+                            str(root / 'sources/S01.mp4')], check=True)
+            subprocess.run([ff, '-v', 'error', '-y', '-f', 'lavfi',
+                            '-i', 'sine=frequency=440:duration=5:sample_rate=48000',
+                            '-c:a', 'pcm_s16le', str(root / 'inputs/voice.wav')], check=True)
+            script = '\n'.join([
+                'Beat: 001\nType: NARRATION (VOICE OVER)\nNarration State: PLAYING\n'
+                'Narration Clock: 00:00:00,000 --> 00:00:02,000\nFootage Audio: MUTED (0%)\n'
+                'Video File: S01.mp4\nSource IN: 00:00:00,000\nSource OUT: 00:00:02,000\n'
+                'On-screen Caption: None',
+                'Beat: 002\nType: DOCUMENTARY SOUND BITE\n'
+                'Narration State: PAUSED (Suspended at 00:00:02,000)\n'
+                'Footage Audio: UNMUTED (100% Live Speech)\nVideo File: S01.mp4\n'
+                'Source IN: 00:00:03,000\nSource OUT: 00:00:05,000\nDuration: 00:00:02,000\n'
+                'Speaker: Not verified\nOn-screen Caption: None',
+                'Beat: 003\nType: NARRATION (VOICE OVER)\nNarration State: PLAYING\n'
+                'Narration Clock: 00:00:02,000 --> 00:00:04,000\nFootage Audio: MUTED (0%)\n'
+                'Video File: S01.mp4\nSource IN: 00:00:02,000\nSource OUT: 00:00:04,000\n'
+                'On-screen Caption: None'])
+            base = {
+                'voiceover': {'path': 'inputs/voice.wav', 'name': 'voice.wav', 'duration': 4.0},
+                'assets': [{'id': 'a', 'kind': 'video', 'name': 'S01.mp4',
+                            'original_name': 'S01.mp4', 'path': 'sources/S01.mp4',
+                            'duration': 6, 'revision': 'v'}],
+                'production_script': {'text': script},
+                'srt': {'blocks': [{'number': 1, 'start_ms': 0, 'end_ms': 2000, 'text': 'a'},
+                                   {'number': 2, 'start_ms': 2000, 'end_ms': 4000, 'text': 'b'}]}}
+            project, plan = prepare(dict(base), root, [], [], False, lambda p: True)
+            project['documentary_beat_review']['bite_levels'] = {'bite_1': 1.0}
+            project['script_application'] = {'mode': 'documentary_beat_review'}
+            project['sfx_timeline'] = {'auto_overrides': {}, 'manual_clips': [
+                {'id': 'm1', 'sound_id': 'ed_soft_tick', 'start_s': 0.5,
+                 'gain_db': 12, 'muted': False}]}
+            # every automatic SFX source off
+            project['motion_graphics'] = {'enabled': False, 'sfx': {'enabled': False}}
+            project['person_overlay_settings'] = {'name_labels': {
+                'enabled': True, 'sfx_enabled': False}}
+
+            out = root / 'renders/export.mp4'
+            render_export(root, project, plan, out, 320, 180)
+            subprocess.run([ff, '-v', 'error', '-y', '-i', str(out), '-map', '0:a:0',
+                            '-ac', '1', '-c:a', 'pcm_s16le', str(root / 'flat.wav')], check=True)
+            with wave.open(str(root / 'flat.wav')) as w:
+                audio = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32)
+
+            def high_band(segment):
+                spec = np.abs(np.fft.rfft(segment))
+                freq = np.fft.rfftfreq(len(segment), 1 / 48000)
+                return float(spec[(freq > 700) & (freq < 3000)].sum())
+
+            at_clip = high_band(audio[int(0.5 * 48000):int(0.72 * 48000)])
+            control = high_band(audio[int(1.5 * 48000):int(1.72 * 48000)])
+            self.assertGreater(at_clip / max(control, 1e-9), 3.0,
+                               'the placed clip is missing from the export when automatic SFX are off')
