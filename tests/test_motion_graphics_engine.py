@@ -957,3 +957,24 @@ Subpoenaed bank records and forensic accounting revealed a $1,000,000 life insur
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_a_finding_badge_always_renders_even_with_an_empty_label():
+    """A narrow badge must not hang the renderer.
+
+    `_load_font` clamps to 8 px, so shrinking the badge label to fit a tiny box used to
+    spin forever once the font reached its floor: a render never finished and the app
+    hung on that design.
+    """
+    import time
+    from PIL import Image, ImageDraw
+    import motion_render as mr
+
+    canvas = Image.new('RGBA', (400, 200), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(canvas)
+    for label in ('', 'X', 'DOCUMENTED', 'A' * 40):
+        for box_w in (1, 8, 24, 120):
+            started = time.monotonic()
+            mr._render_finding_badge(draw, 10, 10, box_w, 18, label,
+                                     {'badge_kind': 'gold_fill'}, 1.0, 1.0, 320.0)
+            assert time.monotonic() - started < 2.0, f'badge render stalled on {label!r}'

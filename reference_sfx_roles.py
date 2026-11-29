@@ -111,3 +111,84 @@ SLOT_SOURCE = {
 SLOT_ALIASES = {
     'finding_reveal': 'finding reveal click',
 }
+
+
+# ---------------------------------------------------------------------------
+# The kit names its cues after its own synthesiser (`sfxlib:rwhoosh-2`). Those sounds
+# are generated, and the approved rule is that motion-graphics sound comes from the
+# reference videos and is never a synthesised approximation. So every kit cue is
+# resolved to an extracted reference cue with the role it plays.
+# ---------------------------------------------------------------------------
+SFXLIB_ROLE = {
+    'bass-hit-1': 'impact',      'bass-hit-2': 'impact',
+    'click-mech-1': 'ui_click',  'click-mech-2': 'ui_click',
+    'click-muted-1': 'ui_click', 'click-muted-2': 'ui_click', 'click-muted-3': 'ui_click',
+    'doc-1': 'sweep',
+    'impact-tr-1': 'impact',     'impact-tr-2': 'impact',
+    'key-soft-1': 'ui_click',    'key-soft-3': 'ui_click',    'key-soft-5': 'ui_click',
+    'notify-1': 'tick',
+    'paper-1': 'sweep',          'paper-2': 'sweep',
+    'pop-soft-1': 'card_pop',
+    'pulse-low-2': 'impact',
+    'riser-2': 'sweep',
+    'rwhoosh-1': 'panel_entry',  'rwhoosh-2': 'panel_entry',  'rwhoosh-3': 'panel_entry',
+    'scan-1': 'sweep',
+    'thump-deep-2': 'impact',
+    'tick-1': 'tick',            'tick-2': 'tick',            'tick-seq-1': 'tick',
+    'type-strike-1': 'ui_click',
+    'whoosh-dir-r': 'panel_entry', 'whoosh-mid-1': 'panel_entry',
+    'whoosh-short-1': 'panel_entry', 'whoosh-short-2': 'panel_entry',
+}
+
+# Which reference demo belongs to each motion-graphics category.
+CATEGORY_REFERENCE_STEM = {
+    'investigative_findings': '01_investigative_findings_demo',
+    'chronological_timeline': '02_chronological_timeline_demo',
+    'conflicting_accounts':   '03_conflicting_accounts_demo',
+    'legal_proceedings':      '04_legal_proceedings_demo',
+    'evidence_analysis':      '05_evidence_analysis_demo',
+    'case_turning_point':     '06_case_turning_point_demo',
+    'person_dossier':         '01_person_dossier_demo',
+    'audio_transcript':       '02_audio_transcript_911_demo',
+    'message_thread':         '03_message_thread_demo',
+    'location_distance':      '04_location_distance_demo',
+    'style_showcase':         '00_style_variation_showcase',
+}
+
+_CUE_INDEX: dict | None = None
+
+
+def _cue_index() -> dict:
+    """{stem: {role: [filenames in the order they occur in the demo]}}."""
+    global _CUE_INDEX
+    if _CUE_INDEX is not None:
+        return _CUE_INDEX
+    index: dict = {}
+    for stem, roles in ROLES.items():
+        per: dict = {}
+        for idx in sorted(roles):
+            role = roles[idx][0]
+            per.setdefault(role, []).append(f'{stem}__{idx:02d}.wav')
+        index[stem] = per
+    _CUE_INDEX = index
+    return index
+
+
+def reference_cue(sfxlib_id: str, category: str | None = None) -> str | None:
+    """Filename of the extracted reference cue that should sound for this kit cue.
+
+    Prefers a cue from the category's own demo so each design keeps its own sound;
+    falls back to the same role taken from another demo.
+    """
+    role = SFXLIB_ROLE.get(str(sfxlib_id))
+    if not role:
+        return None
+    index = _cue_index()
+    stem = CATEGORY_REFERENCE_STEM.get(str(category or ''))
+    if stem and index.get(stem, {}).get(role):
+        return index[stem][role][0]
+    # fall back: first demo that has this role, in a stable order
+    for demo_stem in sorted(index):
+        if index[demo_stem].get(role):
+            return index[demo_stem][role][0]
+    return None

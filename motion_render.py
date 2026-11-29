@@ -672,7 +672,11 @@ def _render_finding_badge(draw: ImageDraw.ImageDraw, dx: int, dy: int, w: int, h
     rad = max(3, bh // 5)
     f_st = _load_font('mono', max(8, int(round(base_h * 0.017))))
     lbl = status_txt.upper()[:18]
-    while draw.textlength(lbl, font=f_st) > bw * 0.86 and f_st.size > 7:
+    # `_load_font` never returns a font smaller than 8 px, so this loop must stop on
+    # that floor: `f_st.size > 7` alone spins forever on an empty label or a narrow
+    # badge, hanging the whole render.
+    _min_size = 8
+    while lbl and f_st.size > _min_size and draw.textlength(lbl, font=f_st) > bw * 0.86:
         f_st = _load_font('mono', f_st.size - 1)
     if kind == 'gold_fill':
         draw.rounded_rectangle([bx, by, bx + bw, by + bh], radius=rad, fill=_rgba('#E5A93B', op))

@@ -129,3 +129,53 @@ def test_the_extraction_rejects_a_video_that_is_all_music(tmp_path):
     data = json.loads(report.read_text(encoding='utf-8'))
     assert data['sound_count'] == 0, 'a continuous tone was cut into cues'
     assert any('bed too loud' in r['reason'] for r in data['rejected'])
+
+
+# ---------------------------------------------------------------------------
+# The kit's own cue names (`sfxlib:rwhoosh-2`) are recipes for its synthesiser. Rendering
+# a motion graphic used to mix those generated sounds even though the extracted library
+# was on disk, so the film did not sound like its approved reference. These tests hold
+# the render path to the reference library.
+# ---------------------------------------------------------------------------
+def test_every_kit_cue_names_a_role_in_the_reference_library():
+    import reference_sfx_roles as R
+    assert R.SFXLIB_ROLE, 'no kit cue is mapped to a reference role'
+    for sid, role in R.SFXLIB_ROLE.items():
+        assert role in R._cue_index()[next(iter(R._cue_index()))] or role in {
+            r for per in R._cue_index().values() for r in per
+        }, f'{sid} maps to {role!r}, which no reference demo contains'
+
+
+def test_every_kit_cue_resolves_to_an_extracted_file_that_exists():
+    import motion_compositions as mc
+    import motion_sfx as msfx
+    for category in ('investigative_findings', 'chronological_timeline', 'conflicting_accounts',
+                     'legal_proceedings', 'evidence_analysis', 'case_turning_point',
+                     'person_dossier', 'audio_transcript', 'message_thread',
+                     'location_distance', 'financial_trail'):
+        seq = mc.build_sequence_with_layout(category, {'title': 'X', 'findings': ['A', 'B']}, 8.0)
+        spec = {'template': category, 'start_s': 0.0, 'end_s': 8.0,
+                'kit_item': seq.meta.get('kit_item'), 'engine': seq.meta.get('engine')}
+        cues = msfx.plan_kit_sequence_sfx(spec, None, None, fps=24)
+        assert cues, f'{category} planned no cues at all'
+        synthetic = [c['file'] for c in cues if str(c['file']).startswith('sfxlib:')]
+        assert not synthetic, f'{category} still mixes synthesised cues: {synthetic}'
+        for cue in cues:
+            assert (CINEMATIC / str(cue['file'])).is_file(), \
+                f'{category}: cue file is missing from the extracted library: {cue["file"]}'
+
+
+def test_the_rendered_audio_is_not_silent_and_follows_the_reference_level():
+    """A cue that plays must actually be audible, at the level its reference was approved at."""
+    import motion_compositions as mc
+    import motion_sfx as msfx
+    seq = mc.build_sequence_with_layout('investigative_findings', {'title': 'X', 'findings': ['A']}, 8.0)
+    spec = {'template': 'investigative_findings', 'start_s': 0.0, 'end_s': 8.0,
+            'kit_item': seq.meta.get('kit_item'), 'engine': seq.meta.get('engine'),
+            'sfx_enabled': True, 'sfx_gain_db': 0.0}
+    audio = msfx.render_sequence_sfx_array(
+        seq, spec, {'enabled': True, 'global_gain_db': -14.0, 'speech_aware': True}, fps=24.0)
+    assert audio.shape[0] > 0
+    peak = float(np.max(np.abs(audio)))
+    assert peak > 0.01, 'the design rendered with no audible cue'
+    assert peak <= 1.0, 'the cue clipped'

@@ -21,6 +21,8 @@ import av
 import imageio_ffmpeg
 import numpy as np
 
+import reference_sfx_roles
+
 BASE = Path(__file__).resolve().parent
 SFX_DIR = BASE / 'data' / 'cinematic_sfx'
 MANIFEST_PATH = SFX_DIR / 'manifest.json'
@@ -299,6 +301,13 @@ def _db_to_lin(db: float) -> float:
     return float(10.0 ** (float(db) / 20.0))
 
 
+def _waveform_peak(samples: np.ndarray) -> float:
+    """Peak amplitude of a mono sample buffer, in the same scale as the kit's peaks."""
+    if samples is None or len(samples) == 0:
+        return 0.0
+    return float(np.max(np.abs(samples)))
+
+
 def _soft_limit(stereo: np.ndarray, ceiling_db: float = -1.5) -> np.ndarray:
     ceiling = _db_to_lin(ceiling_db)
     peak = float(np.max(np.abs(stereo))) if stereo.size else 0.0
@@ -365,8 +374,25 @@ def plan_kit_sequence_sfx(seq_spec: dict, project: dict | None = None, root: Pat
         sid = c['sfx']
         if sid not in kit.sfxlib.BY_ID:
             continue
-        arr, sync = kit.sfxlib.synth(sid)
         kf = float(c['t'])
+        # Sound comes from the reference videos, never from the synthesiser.
+        ref_file = reference_sfx_roles.reference_cue(sid, seq_spec.get('template'))
+        if ref_file:
+            info = _load_sfx_waveform(ref_file)
+            out.append({
+                'id': str(ov.get('id') or f"{seq_spec.get('id', 'cg')}-sfx-{idx:02d}"),
+                'role': str(c.get('why') or sid),
+                'label': f"{c.get('why') or sid} ({sid} → {ref_file})",
+                'file': ref_file,
+                'sfx_id': sid,
+                'keyframe_s': round(kf, 4),
+                'start_s': round(max(0.0, kf - float(info['onset_s'])), 4),
+                'duration_s': round(float(info['duration_s']), 3),
+                'gain_db': float(ov.get('gain_db', c.get('gain_db', -6.0))),
+                'enabled': True,
+            })
+            continue
+        arr, sync = kit.sfxlib.synth(sid)
         out.append({
             'id': str(ov.get('id') or f"{seq_spec.get('id', 'cg')}-sfx-{idx:02d}"),
             'role': str(c.get('why') or sid),
@@ -416,6 +442,29 @@ def render_kit_sequence_sfx_array(seq_spec: dict, project: dict | None = None, r
             sid = fname.split(':', 1)[1]
             if sid not in kit.sfxlib.BY_ID:
                 continue
+            # Prefer the extracted reference cue; synthesis is only a last resort.
+            ref_file = reference_sfx_roles.reference_cue(sid, seq_spec.get('template'))
+            if ref_file:
+                info = _load_sfx_waveform(ref_file)
+                wav_s = info['samples']
+                if len(wav_s) == 0:
+                    continue
+                start = int(round((float(ev['keyframe_s']) - float(info['onset_s'])) * SAMPLE_RATE))
+                a = max(0, start)
+                b = min(total_samples, start + len(wav_s))
+                if b > a:
+                    # The kit's cues are authored to sound at `bus_db`; an extracted cue
+                    # must land at that same level, not at the raw file's level, or the
+                    # design plays quieter than its approved reference recording.
+                    peak = _waveform_peak(wav_s)
+                    gain_db = bus_db + float(ev.get('gain_db', 0.0))
+                    if peak > 0:
+                        gain_db -= 20.0 * float(np.log10(peak))
+                    gain = _db_to_lin(gain_db)
+                    seg = wav_s[:b - a] * gain
+                    mix[a:b, 0] += seg
+                    mix[a:b, 1] += seg
+                continue
             x, sync = kit.sfxlib.synth(sid)  # [2, m] stereo at designed peak_db
             start = int(round((float(ev['keyframe_s']) - float(sync)) * SAMPLE_RATE))
             a = max(0, start)
@@ -431,7 +480,13 @@ def render_kit_sequence_sfx_array(seq_spec: dict, project: dict | None = None, r
             start_idx = max(0, int(round(float(ev['start_s']) * SAMPLE_RATE)))
             end_idx = min(total_samples, start_idx + len(wav_s))
             if end_idx > start_idx:
-                gain = _db_to_lin(slider_db + seq_db + float(ev.get('gain_db', 0.0)))
+                # Same target level as the kit's own cues: normalise the extracted
+                # recording up to the bus level the design was approved at.
+                peak = _waveform_peak(wav_s)
+                gain_db = slider_db + seq_db + float(ev.get('gain_db', 0.0))
+                if peak > 0:
+                    gain_db -= 20.0 * float(np.log10(peak))
+                gain = _db_to_lin(gain_db)
                 seg = wav_s[:end_idx - start_idx] * gain
                 mix[start_idx:end_idx, 0] += seg
                 mix[start_idx:end_idx, 1] += seg
