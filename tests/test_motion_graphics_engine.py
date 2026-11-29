@@ -308,7 +308,7 @@ class MotionGraphicsEngineTests(unittest.TestCase):
             self.assertGreaterEqual(len(body_get['catalogue']['sfx_catalogue']), 90)
 
             # 2. Stream both WAV sample and procedural storyroom-kit sfxlib sample
-            r_sfx = client.get('/api/motion-graphics/sfx/04_legal_stamp_hit.wav', headers=hdrs)
+            r_sfx = client.get('/api/motion-graphics/sfx/slot_stamp_contact.wav', headers=hdrs)
             self.assertEqual(r_sfx.status_code, 200)
             self.assertGreater(len(r_sfx.data), 1000)
             r_sfx.close()

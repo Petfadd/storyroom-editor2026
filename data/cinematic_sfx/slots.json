@@ -1,0 +1,87 @@
+{
+ "card_pop": {
+  "file": "slot_card_pop.wav",
+  "from": "05_evidence_analysis_demo__02.wav",
+  "duration_seconds": 0.61
+ },
+ "charge_tick": {
+  "file": "slot_charge_tick.wav",
+  "from": "04_legal_proceedings_demo__01.wav",
+  "duration_seconds": 1.17
+ },
+ "comparison_hit": {
+  "file": "slot_comparison_hit.wav",
+  "from": "03_conflicting_accounts_demo__02.wav",
+  "duration_seconds": 2.64
+ },
+ "connection_sweep": {
+  "file": "slot_connection_sweep.wav",
+  "from": "05_evidence_analysis_demo__01.wav",
+  "duration_seconds": 0.51
+ },
+ "date_tick": {
+  "file": "slot_date_tick.wav",
+  "from": "02_chronological_timeline_demo__01.wav",
+  "duration_seconds": 0.19
+ },
+ "event_reveal": {
+  "file": "slot_event_reveal.wav",
+  "from": "01_investigative_findings_demo__05.wav",
+  "duration_seconds": 0.32
+ },
+ "finding_reveal": {
+  "file": "slot_finding_reveal.wav",
+  "from": "01_investigative_findings_demo__02.wav",
+  "duration_seconds": 0.3
+ },
+ "line_sweep": {
+  "file": "slot_line_sweep.wav",
+  "from": "02_chronological_timeline_demo__04.wav",
+  "duration_seconds": 0.862
+ },
+ "panel_entry": {
+  "file": "slot_panel_entry.wav",
+  "from": "01_investigative_findings_demo__00.wav",
+  "duration_seconds": 0.4
+ },
+ "paper_reveal": {
+  "file": "slot_paper_reveal.wav",
+  "from": "04_legal_proceedings_demo__03.wav",
+  "duration_seconds": 0.66
+ },
+ "stamp_contact": {
+  "file": "slot_stamp_contact.wav",
+  "from": "04_legal_proceedings_demo__02.wav",
+  "duration_seconds": 0.17
+ },
+ "status_click": {
+  "file": "slot_status_click.wav",
+  "from": "05_evidence_analysis_demo__03.wav",
+  "duration_seconds": 0.1
+ },
+ "status_pop": {
+  "file": "slot_status_pop.wav",
+  "from": "01_investigative_findings_demo__03.wav",
+  "duration_seconds": 0.08
+ },
+ "turning_impact": {
+  "file": "slot_turning_impact.wav",
+  "from": "05_evidence_analysis_demo__04.wav",
+  "duration_seconds": 1.24
+ },
+ "turning_rise": {
+  "file": "slot_turning_rise.wav",
+  "from": "06_case_turning_point_demo__00.wav",
+  "duration_seconds": 3.53
+ },
+ "type_reveal": {
+  "file": "slot_type_reveal.wav",
+  "from": "03_conflicting_accounts_demo__03.wav",
+  "duration_seconds": 0.38
+ },
+ "word_highlight": {
+  "file": "slot_word_highlight.wav",
+  "from": "01_investigative_findings_demo__04.wav",
+  "duration_seconds": 0.37
+ }
+}

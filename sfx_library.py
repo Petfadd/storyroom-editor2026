@@ -37,6 +37,8 @@ DATA_DIR = BASE / 'data'
 # in an immutable, versioned reference manifest that is never rewritten at runtime.
 SFX_PACK_DIR = DATA_DIR / 'sfx_pack' / 'v2'
 SFX_PACK_SOUNDS_DIR = SFX_PACK_DIR / 'sounds'
+# Real motion-graphics cues extracted from the reference demo videos
+CINEMATIC_SFX_DIR = Path(__file__).resolve().parent / 'data' / 'cinematic_sfx'
 SFX_PACK_MANIFEST_PATH = SFX_PACK_DIR / 'manifest.json'
 SFX_PACK_MANIFEST_VERSIONS = SFX_PACK_DIR / 'manifest_versions'
 # Pack v1 is retained only as a legible record of what was there before; it is never the
@@ -117,25 +119,26 @@ _KIT_CAT_MAP = {
     'transition-impact': 'Transitions',
 }
 
-# Metadata for the 16 `data/cinematic_sfx/*.wav` master motion-graphics assets
-_CINEMATIC_WAV_META = {
-    '01_findings_entry_swish.wav': ('Findings Panel Swish', 'Whooshes & Sweeps', 'Motion Graphics · Findings'),
-    '01_findings_reveal_click.wav': ('Findings Reveal Click', 'Clicks & UI', 'Motion Graphics · Findings'),
-    '01_findings_status_pop.wav': ('Status Chip Pop', 'Clicks & UI', 'Motion Graphics · Findings'),
-    '02_timeline_date_tick.wav': ('Timeline Date Tick', 'Ticks & Scans', 'Motion Graphics · Timeline'),
-    '02_timeline_line_sweep.wav': ('Timeline Axis Sweep', 'Whooshes & Sweeps', 'Motion Graphics · Timeline'),
-    '03_accounts_comparison_hit.wav': ('Contradiction Comparison Hit', 'Impacts & Bass', 'Motion Graphics · Accounts'),
-    '03_accounts_panel_swish.wav': ('Split Account Panel Swish', 'Whooshes & Sweeps', 'Motion Graphics · Accounts'),
-    '03_accounts_word_click.wav': ('Quote Highlight Click', 'Clicks & UI', 'Motion Graphics · Accounts'),
-    '04_legal_charge_tick.wav': ('Docket Charge Tick', 'Ticks & Scans', 'Motion Graphics · Legal'),
-    '04_legal_paper_reveal.wav': ('Court Filing Paper Reveal', 'Paper, Docs & Stamps', 'Motion Graphics · Legal'),
-    '04_legal_stamp_hit.wav': ('Legal Stamp Impact', 'Paper, Docs & Stamps', 'Motion Graphics · Legal'),
-    '05_evidence_card_pop.wav': ('Evidence Card Reveal Pop', 'Clicks & UI', 'Motion Graphics · Evidence'),
-    '05_evidence_connection_sweep.wav': ('Forensic Link Sweep', 'Whooshes & Sweeps', 'Motion Graphics · Evidence'),
-    '05_evidence_ui_click.wav': ('Forensic HUD Confirmation Click', 'Clicks & UI', 'Motion Graphics · Evidence'),
-    '06_turning_point_impact.wav': ('Case Turning Point Impact', 'Impacts & Bass', 'Motion Graphics · Turning Point'),
-    '06_turning_point_rise.wav': ('Turning Point Tension Riser', 'Risers & Swells', 'Motion Graphics · Turning Point'),
-}
+# Motion-graphics cues extracted from the reference demo videos. The names come from
+# the role each cue plays in its demo (see reference_sfx_roles.py), measured against the
+# file itself -- never invented here. Rebuilt by build_reference_sfx_library.py.
+_CINEMATIC_CATEGORY = 'Motion Graphics · Reference'
+
+
+def _cinematic_wav_meta() -> dict:
+    """{filename: (name, role)} for every extracted reference cue in the pack."""
+    path = Path(__file__).resolve().parent / 'data' / 'cinematic_sfx' / 'manifest.json'
+    try:
+        entries = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for e in entries if isinstance(entries, list) else []:
+        name = str(e.get('event') or e.get('file') or '').strip()
+        if e.get('file'):
+            out[str(e['file'])] = (name[:1].upper() + name[1:] if name else e['file'], e.get('role', 'cue'))
+    return out
+
 
 # Built-in transition, CTA & name-label accents from `motion_sfx._synth_editorial_accent`
 _EDITORIAL_ACCENTS = [
@@ -444,6 +447,12 @@ def resolve_sound_file(sound_id: str) -> Path | None:
         p = SFX_PACK_SOUNDS_DIR / f'ed_{fname.replace(".wav", "").replace(".", "_")}.wav'
         return p if p.is_file() else None
 
+    # Reference cues extracted from the motion-graphics demo videos
+    if sid.startswith('ref:'):
+        fname = Path(sid[4:]).name
+        p = CINEMATIC_SFX_DIR / fname
+        return p if p.is_file() else None
+
     # Custom uploaded sounds
     if sid.startswith('custom:'):
         st = _load_library_state()
@@ -555,7 +564,32 @@ def list_all_sfx() -> dict:
                 'license': entry.get('license', ''),
             })
 
-        # 2. User-Imported Reusable Custom Sound Effects
+        # 2. Motion-graphics cues recovered from the reference demo videos. These are
+        # real extractions, so they are offered in the editor beside the pack.
+        for fname, (label, role) in sorted(_cinematic_wav_meta().items()):
+            path = CINEMATIC_SFX_DIR / fname
+            if not path.is_file():
+                continue
+            sid = f'ref:{fname}'
+            info = get_wf(sid, path)
+            sounds.append({
+                'id': sid, 'name': label,
+                'category': 'Motion Graphics · Reference',
+                'origin': 'extracted from the motion-graphics reference videos',
+                'source_engine': 'reference_extraction',
+                'provenance': 'reference_extraction',
+                'provenance_label': 'Extracted from the reference demo videos',
+                'verify_state': 'ok', 'verified': True,
+                'built_in': True, 'missing': False,
+                'duration_s': info['duration_s'], 'peak_db': info['peak_db'],
+                'sync_s': info['sync_s'], 'sample_rate': info['sample_rate'],
+                'channels': info['channels'], 'waveform': info['waveform'],
+                'favourite': sid in fav_set, 'custom': False,
+                'intensity': 1, 'attribution': '', 'license': '',
+                'role': role,
+            })
+
+        # 3. User-Imported Reusable Custom Sound Effects
         for c_item in lib_state.get('custom_sounds') or []:
             p = CUSTOM_SFX_DIR / str(c_item.get('stored_filename') or '')
             if not p.is_file():
