@@ -1066,9 +1066,10 @@ def showcase_video():
  path=BASE/'demos'/('showcase_2min_web.mp4' if web else 'showcase_2min.mp4')
  if not path.is_file():
   return jsonify({'ok':False,'detail':'the showcase has not been built yet'}),404
- return send_file(path,mimetype='video/mp4',conditional=True,
-                  as_attachment=request.args.get('download')=='1',
-                  download_name='showcase_2min.mp4')
+ if request.args.get('download')=='1':
+  return send_file(path,mimetype='video/mp4',as_attachment=True,
+                   download_name='showcase_2min.mp4')
+ return send_file(path,mimetype='video/mp4',conditional=True)
 
 @app.get('/api/projects/<pid>/motion-graphics')
 def motion_graphics_get(pid):

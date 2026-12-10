@@ -29,6 +29,8 @@
     padding: 10px 18px; border-radius: 8px;
   }
   a.btn:hover { background: #f0b74a; }
+  a.btn-quiet { background: #1d2636; color: #dbe4f0; border: 1px solid #2c3a50; }
+  a.btn-quiet:hover { background: #26324a; }
   .meta { color: #5d6b80; font-size: 12.5px; }
   #err { display: none; color: #e5949a; font-size: 13.5px; max-width: 640px; text-align: center; }
   code { background: #151c28; padding: 2px 6px; border-radius: 4px; font-size: 12.5px; }
@@ -45,8 +47,9 @@
   </div>
 
   <div class="bar">
-    <a class="btn" href="/media/showcase.mp4?download=1" download="showcase_2min.mp4">Download the file</a>
-    <span class="meta">2:00 · 24 fps · two sizes available</span>
+    <a class="btn" href="/media/showcase.mp4?download=1" download="showcase_2min.mp4">Download · full quality (2.7 MB)</a>
+    <a class="btn btn-quiet" href="/media/showcase-web.mp4?download=1" download="showcase_2min.mp4">Download · smaller (1.5 MB)</a>
+    <span class="meta">2:00 · 24 fps</span>
   </div>
 
   <p id="err"></p>
